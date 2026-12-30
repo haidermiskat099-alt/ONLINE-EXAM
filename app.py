@@ -1,1516 +1,622 @@
-
-import os
-import re
-import json
-import time
-import sqlite3
-import secrets
-import threading
+from flask import Flask, request, session, jsonify, render_template_string
 import requests
-
-from flask import (
-    Flask, request, session, jsonify,
-    render_template_string
-)
+import time
+import os
 
 app = Flask(__name__)
+
+# ==================================
+# CONFIGURATION
+# ==================================
+
 app.secret_key = os.environ.get(
-    "SECRET_KEY", "qp-change-this-secret-before-deployment"
+    "SECRET_KEY", "CHANGE_THIS_TO_A_LONG_RANDOM_SECRET"
 )
 
-BOT_TOKEN = os.environ.get("8560937602:AAFlnuHEiTSLBMBDajWc0lRTywYf5a4xZnk", "")
-ADMIN_CHAT_ID = os.environ.get("1004442113667", "")
+BOT_TOKEN = os.environ.get(
+    "BOT_TOKEN", "9298164722:AAHKslhYkg-8LfKLTd8oaQrmMGve6iS6LBk"
+)
+ADMIN_CHAT_ID = os.environ.get(
+    "ADMIN_CHAT_ID", "-1001004442113667"
+)
 
-DB_PATH = os.environ.get("DB_PATH", "qp_exam.db")
+EXAM_TITLE = "QP 2.0 | ONE TIME EXAM"
+QUESTION_TIME = 45
 
-EXAM_TIME = 45
-TOTAL_QUESTIONS = 5
-
-db_lock = threading.RLock()
-
-
-# =========================================
-# EDIT ONLY THESE QUESTIONS FOR FUTURE EXAMS
-# a = correct option index (0, 1, 2, 3)
-# =========================================
+# ==================================
+# PHYSICS QUESTIONS
+# Correct answers remain on server
+# ==================================
 
 QUESTIONS = [
-    {
-        "q": "আলোর বেগ শূন্যস্থানে কত?",
-        "o": [
-            "3 × 10⁶ m/s",
-            "3 × 10⁸ m/s",
-            "3 × 10⁵ m/s",
-            "3 × 10⁷ m/s"
-        ],
-        "a": 1
-    },
-    {
-        "q": "বল-এর SI একক কী?",
-        "o": ["জুল", "ওয়াট", "নিউটন", "পাস্কাল"],
-        "a": 2
-    },
-    {
-        "q": "ওহমের সূত্র কোনটি?",
-        "o": ["V = IR", "P = VI", "F = ma", "Q = It"],
-        "a": 0
-    },
-    {
-        "q": "তড়িৎ প্রবাহের SI একক কী?",
-        "o": ["ভোল্ট", "ওহম", "অ্যাম্পিয়ার", "কুলম্ব"],
-        "a": 2
-    },
-    {
-        "q": "ক্ষমতার SI একক কী?",
-        "o": ["জুল", "ওয়াট", "নিউটন", "অ্যাম্পিয়ার"],
-        "a": 1
-    }
+    {"q": "আলোর বেগ শূন্যস্থানে কত?", "o": ["3 × 10⁶ m/s", "3 × 10⁸ m/s", "3 × 10⁵ m/s", "3 × 10⁷ m/s"], "a": 1},
+    {"q": "বল-এর SI একক কী?", "o": ["জুল", "ওয়াট", "নিউটন", "পাস্কাল"], "a": 2},
+    {"q": "ওহমের সূত্র কোনটি?", "o": ["V = IR", "P = VI", "F = ma", "Q = It"], "a": 0},
+    {"q": "ক্ষমতার SI একক কী?", "o": ["জুল", "ওয়াট", "নিউটন", "অ্যাম্পিয়ার"], "a": 1},
+    {"q": "আলোর প্রতিসরণের সময় কোন রাশি অপরিবর্তিত থাকে?", "o": ["বেগ", "তরঙ্গদৈর্ঘ্য", "কম্পাঙ্ক", "দিক"], "a": 2},
+    {"q": "লেন্সের ক্ষমতার SI একক কী?", "o": ["ডায়োপ্টার", "মিটার", "সেন্টিমিটার", "নিউটন"], "a": 0},
+    {"q": "তড়িৎ প্রবাহের SI একক কী?", "o": ["ভোল্ট", "ওহম", "অ্যাম্পিয়ার", "কুলম্ব"], "a": 2},
+    {"q": "কোন মাধ্যমে আলোর বেগ সবচেয়ে বেশি?", "o": ["জল", "কাচ", "হীরা", "শূন্যস্থান"], "a": 3},
+    {"q": "তড়িৎ বিভবের SI একক কী?", "o": ["ভোল্ট", "ওয়াট", "অ্যাম্পিয়ার", "জুল"], "a": 0},
+    {"q": "কোনটি একটি স্কেলার রাশি?", "o": ["বল", "বেগ", "দ্রুতি", "সরণ"], "a": 2},
+    {"q": "আলোর প্রতিফলনের ক্ষেত্রে আপতন কোণ ও প্রতিফলন কোণের সম্পর্ক কী?", "o": ["আপতন কোণ বড়", "প্রতিফলন কোণ বড়", "দুটি সমান", "কোনো সম্পর্ক নেই"], "a": 2},
+    {"q": "বৈদ্যুতিক শক্তির বাণিজ্যিক একক কী?", "o": ["ওয়াট", "কিলোওয়াট-ঘণ্টা", "অ্যাম্পিয়ার", "ভোল্ট"], "a": 1},
+    {"q": "নিউটনের দ্বিতীয় গতিসূত্র অনুযায়ী বলের মান কত?", "o": ["m/a", "ma", "m+a", "a/m"], "a": 1},
+    {"q": "উত্তল লেন্স সাধারণত কী ধরনের লেন্স?", "o": ["অপসারী", "অভিসারী", "সমতল", "কোনোটিই নয়"], "a": 1},
+    {"q": "রোধের SI একক কী?", "o": ["ওহম", "ভোল্ট", "ওয়াট", "কুলম্ব"], "a": 0},
 ]
 
+# ==================================
+# TELEGRAM REPORT
+# ==================================
 
-# =========================================
-# DATABASE
-# =========================================
-
-def connect_db():
-    con = sqlite3.connect(DB_PATH, timeout=20)
-    con.row_factory = sqlite3.Row
-    return con
-
-
-def init_db():
-    with db_lock:
-        con = connect_db()
-        con.execute("""
-            CREATE TABLE IF NOT EXISTS attempts (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name_key TEXT UNIQUE NOT NULL,
-                name TEXT NOT NULL,
-                token TEXT UNIQUE NOT NULL,
-                status TEXT NOT NULL,
-                current_q INTEGER DEFAULT 0,
-                answers TEXT NOT NULL,
-                remaining TEXT NOT NULL,
-                warnings INTEGER DEFAULT 0,
-                start_time REAL,
-                score INTEGER,
-                created REAL NOT NULL
-            )
-        """)
-        con.commit()
-        con.close()
-
-
-init_db()
-
-
-# =========================================
-# TELEGRAM
-# =========================================
-
-def telegram(message):
+def send_telegram(message: str) -> bool:
     if not BOT_TOKEN or not ADMIN_CHAT_ID:
         print("Telegram credentials not configured.")
         return False
 
     try:
+        url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
         response = requests.post(
-            f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage",
-            data={
-                "chat_id": ADMIN_CHAT_ID,
-                "text": message
-            },
-            timeout=15
+            url,
+            data={"chat_id": ADMIN_CHAT_ID, "text": message},
+            timeout=15,
         )
-
-        print("Telegram:", response.status_code, response.text)
+        if not response.ok:
+            print("Telegram API error:", response.status_code, response.text)
         return response.ok
-
     except Exception as e:
-        print("Telegram error:", repr(e))
+        print("Telegram error:", e)
         return False
 
 
-def send_alert(name, reason, warning_count):
-    telegram(
-        "🚨 QP 2.0 EXAM ALERT\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"Candidate: {name}\n"
-        f"Reason: {reason}\n"
-        f"Recorded violations: {warning_count}\n"
-        "Status: DISQUALIFIED\n"
-        "━━━━━━━━━━━━━━━━━━"
-    )
+def format_duration(seconds_val: float) -> str:
+    sec = max(0, int(seconds_val))
+    return f"{sec // 60}m {sec % 60}s"
 
 
-# =========================================
-# HELPERS
-# =========================================
-
-def get_attempt():
-    token = session.get("exam_token")
-
-    if not token:
-        return None
-
-    with db_lock:
-        con = connect_db()
-        row = con.execute(
-            "SELECT * FROM attempts WHERE token=?",
-            (token,)
-        ).fetchone()
-        con.close()
-
-    return row
-
-
-def public_state(row):
-    remaining = json.loads(row["remaining"])
-    answers = json.loads(row["answers"])
-
-    return {
-        "name": row["name"],
-        "status": row["status"],
-        "current": row["current_q"],
-        "remaining": remaining,
-        "answers": answers,
-        "questions": [
-            {"q": q["q"], "o": q["o"]}
-            for q in QUESTIONS
-        ],
-        "server_time": time.time()
-    }
-
-
-def get_remaining(row, index):
-    values = json.loads(row["remaining"])
-    return float(values[index])
-
-
-def save_row(token, **fields):
-    if not fields:
-        return
-
-    allowed = {
-    "status",
-    "current_q",
-    "answers",
-    "remaining",
-    "warnings",
-    "score",
-    "start_time"
-}
-
-    for key in fields:
-        if key not in allowed:
-            raise ValueError("Invalid database field")
-
-    assignments = ", ".join(
-        f"{key}=?" for key in fields
-    )
-
-    values = list(fields.values())
-    values.append(token)
-
-    with db_lock:
-        con = connect_db()
-        con.execute(
-            f"UPDATE attempts SET {assignments} WHERE token=?",
-            values
-        )
-        con.commit()
-        con.close()
-
-
-def disqualify(row, reason):
-    token = row["token"]
-
-    with db_lock:
-        con = connect_db()
-
-        latest = con.execute(
-            "SELECT * FROM attempts WHERE token=?",
-            (token,)
-        ).fetchone()
-
-        if latest is None or latest["status"] != "active":
-            con.close()
-            return False
-
-        count = latest["warnings"] + 1
-
-        con.execute(
-            "UPDATE attempts SET status=?, warnings=? WHERE token=?",
-            ("disqualified", count, token)
-        )
-
-        con.commit()
-        con.close()
-
-    send_alert(row["name"], reason, count)
-    return True
-
-
-# =========================================
-# EXAM FRONTEND
-# =========================================
+# ==================================
+# EXAM WEBSITE
+# ==================================
 
 HTML = r"""
 <!DOCTYPE html>
-<html lang="en">
+<html lang="bn">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport"
-content="width=device-width, initial-scale=1.0">
-
-<title>QP 2.0 | CBT Examination</title>
-
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>QP 2.0 | Physics Examination</title>
 <style>
-
-* {
-    box-sizing: border-box;
-}
-
+* { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-    margin: 0;
     font-family: Arial, sans-serif;
-    background-color: #f4f6fa;
-    background-image:
-        radial-gradient(#dfe4ed 0.7px, transparent 0.7px);
-    background-size: 17px 17px;
-    color: #172033;
+    background:
+        radial-gradient(circle at top left,#29205d,transparent 45%),
+        radial-gradient(circle at bottom right,#082d60,transparent 45%),
+        #080b18;
+    color: white;
+    min-height: 100vh;
+    padding: 18px;
 }
-
-button, input {
-    font: inherit;
-}
-
-.topbar {
-    height: 65px;
-    padding: 0 5%;
-    background: #ffffff;
-    border-bottom: 1px solid #e5e8ef;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.brand {
-    font-size: 21px;
-    font-weight: 800;
-    letter-spacing: 1px;
-}
-
-.brand span {
-    color: #3867c8;
-}
-
-.exam-tag {
-    font-size: 11px;
-    font-weight: bold;
-    letter-spacing: 1px;
-    color: #4264aa;
-    background: #edf2ff;
-    padding: 8px 12px;
-    border-radius: 6px;
-}
-
-.wrapper {
-    width: 100%;
-    max-width: 950px;
-    margin: 30px auto;
-    padding: 0 16px;
-}
-
-.panel {
-    background: #fff;
-    border: 1px solid #e3e7ef;
-    border-radius: 12px;
+.container { width: 100%; max-width: 520px; margin: 35px auto; }
+.card {
+    background: rgba(255,255,255,0.07);
+    border: 1px solid rgba(255,255,255,0.13);
+    border-radius: 22px;
     padding: 25px;
-    box-shadow: 0 5px 22px rgba(25,40,70,.045);
+    box-shadow: 0 15px 50px rgba(0,0,0,0.35);
+    backdrop-filter: blur(18px);
 }
-
-.hidden {
-    display: none !important;
-}
-
-h1 {
-    font-size: 25px;
-    margin: 0 0 10px;
-}
-
-h2 {
-    font-size: 19px;
-}
-
-.muted {
-    color: #7c8799;
-    font-size: 13px;
-    line-height: 1.7;
-}
-
+.logo { text-align: center; font-size: 38px; font-weight: 900; color: #a88cff; letter-spacing: 2px; }
+.subtitle { text-align: center; color: #b6b9d0; margin: 10px 0 25px; font-size: 13px; }
+h2 { margin-bottom: 15px; font-size: 21px; }
+p { line-height: 1.7; color: #d3d5e5; }
 input {
-    width: 100%;
-    padding: 14px;
-    margin-top: 18px;
-    border: 1px solid #d7deea;
-    border-radius: 7px;
-    outline: none;
-    background: #fbfcfe;
+    width: 100%; padding: 15px; margin: 18px 0; border-radius: 12px;
+    background: #171b32; border: 1px solid #49436f; color: white; font-size: 16px; outline: none;
 }
-
-input:focus {
-    border-color: #4773ce;
+button {
+    border: none; width: 100%; padding: 15px; border-radius: 12px;
+    background: linear-gradient(120deg,#7045ff,#2589ff); color: white;
+    font-size: 16px; font-weight: bold; cursor: pointer; margin-top: 12px;
 }
-
-.btn {
-    border: none;
-    border-radius: 7px;
-    padding: 13px 19px;
-    background: #3868c8;
-    color: white;
-    font-weight: 700;
-    cursor: pointer;
-}
-
-.btn:hover {
-    background: #2855ae;
-}
-
-.btn:disabled {
-    opacity: .5;
-    cursor: not-allowed;
-}
-
-.btn-light {
-    background: #edf1f7;
-    color: #34445e;
-}
-
-.btn-light:hover {
-    background: #e1e7f1;
-}
-
-.full {
-    width: 100%;
-    margin-top: 15px;
-}
-
+button:disabled { opacity: .5; }
 .warning {
-    border-left: 4px solid #dc8a36;
-    background: #fff8ed;
-    padding: 15px;
-    margin: 20px 0;
-    color: #66451e;
-    font-size: 13px;
-    line-height: 1.8;
+    border: 1px solid #ff6464; background: rgba(255,65,65,.10);
+    padding: 15px; border-radius: 13px; margin: 18px 0; animation: pulse 1.7s infinite;
 }
-
-.exam-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 12px;
-    border-bottom: 1px solid #edf0f5;
-    padding-bottom: 18px;
+@keyframes pulse {
+    0%,100% { box-shadow: 0 0 0 rgba(255,50,50,0); }
+    50% { box-shadow: 0 0 20px rgba(255,50,50,.25); }
 }
-
-.timer {
-    font-size: 22px;
-    font-weight: 800;
-    color: #315db8;
-    background: #eef3ff;
-    padding: 10px 15px;
-    border-radius: 8px;
-    min-width: 88px;
-    text-align: center;
+.hidden { display: none !important; }
+.topline { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 20px; }
+.timer { background: #29204c; color: #bda8ff; padding: 10px 15px; border-radius: 10px; font-weight: bold; font-size: 19px; }
+.progress { height: 6px; background: #292d43; border-radius: 10px; margin-bottom: 25px; overflow: hidden; }
+.progress-bar { height: 100%; background: linear-gradient(90deg,#804bff,#20a7ff); width: 0%; transition: .3s; }
+.question, .option {
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
 }
-
-.timer.danger {
-    color: #d43b3b;
-    background: #fff0f0;
-}
-
-.progress {
-    width: 100%;
-    height: 5px;
-    background: #e8edf5;
-    margin: 20px 0;
-    border-radius: 5px;
-    overflow: hidden;
-}
-
-.progress-fill {
-    background: #4772c9;
-    height: 100%;
-    transition: width .2s;
-}
-
-.exam-layout {
-    display: grid;
-    grid-template-columns: 1fr 210px;
-    gap: 25px;
-}
-
-.question-label {
-    font-size: 12px;
-    font-weight: bold;
-    color: #7b8495;
-    letter-spacing: 1px;
-}
-
-.question-text {
-    font-size: 21px;
-    font-weight: 600;
-    line-height: 1.7;
-    margin: 17px 0 22px;
-}
-
+.question { font-size: 19px; line-height: 1.6; margin-bottom: 22px; }
 .option {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    padding: 14px;
-    margin-bottom: 10px;
-    border: 1px solid #e1e5ed;
-    border-radius: 8px;
-    cursor: pointer;
-    line-height: 1.5;
+    display: block; padding: 15px; margin: 11px 0; border: 1px solid #373b59;
+    background: rgba(255,255,255,.04); border-radius: 12px; cursor: pointer; line-height: 1.5; transition: .2s;
 }
-
-.option:hover {
-    border-color: #8da7df;
-    background: #f8faff;
+.option.selected { border-color: #9774ff; background: rgba(120,80,255,.22); }
+.navigation { display: flex; gap: 10px; }
+.navigation button { flex: 1; }
+.small { color: #9297b5; font-size: 12px; margin-top: 15px; text-align: center; }
+#warningCount { color: #ffadad; font-size: 13px; }
+.toast {
+    background: rgba(255, 80, 80, 0.16);
+    border: 1px solid rgba(255, 110, 110, 0.55);
+    color: #ffd0d0;
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    display: none;
 }
-
-.option.selected {
-    border-color: #4772c9;
-    background: #eff4ff;
-}
-
-.option-key {
-    width: 27px;
-    height: 27px;
-    border-radius: 5px;
-    background: #edf0f5;
-    display: grid;
-    place-items: center;
-    font-size: 12px;
-    font-weight: bold;
-    flex-shrink: 0;
-}
-
-.option.selected .option-key {
-    color: white;
-    background: #4772c9;
-}
-
-.palette {
-    border-left: 1px solid #edf0f5;
-    padding-left: 18px;
-}
-
-.palette-title {
-    font-size: 12px;
-    font-weight: bold;
-    letter-spacing: .6px;
-    margin-bottom: 15px;
-}
-
-.palette-grid {
-    display: grid;
-    grid-template-columns: repeat(3,1fr);
-    gap: 8px;
-}
-
-.palette-btn {
-    padding: 10px 4px;
-    border-radius: 6px;
-    border: 1px solid #dce2ec;
-    background: #f7f9fc;
-    color: #47546a;
-    cursor: pointer;
-}
-
-.palette-btn.current {
-    border: 2px solid #3868c8;
-}
-
-.palette-btn.answered {
-    color: white;
-    background: #4b9a78;
-    border-color: #4b9a78;
-}
-
-.palette-btn.expired {
-    color: white;
-    background: #d18a43;
-    border-color: #d18a43;
-}
-
-.legend {
-    font-size: 11px;
-    color: #7b8595;
-    line-height: 2;
-    margin-top: 18px;
-}
-
-.navigation {
-    display: flex;
-    gap: 9px;
-    margin-top: 25px;
-    flex-wrap: wrap;
-}
-
-.navigation button {
-    flex: 1;
-    min-width: 100px;
-}
-
-.footer {
-    text-align: center;
-    font-size: 11px;
-    color: #939bab;
-    margin-top: 25px;
-}
-
-@media(max-width:650px) {
-    .exam-layout {
-        grid-template-columns: 1fr;
-    }
-
-    .palette {
-        border-left: none;
-        border-top: 1px solid #edf0f5;
-        padding: 18px 0 0;
-    }
-
-    .palette-grid {
-        grid-template-columns: repeat(5,1fr);
-    }
-
-    .panel {
-        padding: 19px;
-    }
-
-    .question-text {
-        font-size: 19px;
-    }
-}
-
 </style>
 </head>
-
 <body>
+<div class="container">
 
-<header class="topbar">
-    <div class="brand">QP <span>2.0</span></div>
-    <div class="exam-tag">ONLINE EXAMINATION</div>
-</header>
+<div class="card" id="welcome">
+    <div class="logo">QP 2.0</div>
+    <div class="subtitle">QUESTION PRACTICE GROUP 2.0<br>ONE TIME PHYSICS EXAMINATION</div>
+    <h2>Welcome, Candidate!</h2>
+    <p>তোমার নাম লিখে পরীক্ষায় অংশগ্রহণ করো। পরীক্ষা শুরু হওয়ার পর প্রতিটি প্রশ্নের জন্য ৪৫ সেকেন্ড সময় পাবে।</p>
+    <input id="candidateName" type="text" maxlength="60" placeholder="Enter your full name">
+    <button onclick="registerCandidate()">CONTINUE →</button>
+    <div class="small">POWERED BY QUESTION PRACTICE GROUP 2.0</div>
+</div>
 
-<div class="wrapper">
-
-<!-- WELCOME -->
-
-<section class="panel" id="welcome">
-
-    <h1>Candidate Registration</h1>
-
-    <p class="muted">
-        Welcome to Question Practice Group 2.0.
-        Enter your full name to continue.
-    </p>
-
-    <input id="name" maxlength="60"
-        placeholder="Enter your full name">
-
-    <button class="btn full" onclick="register()">
-        CONTINUE
-    </button>
-
-    <div class="footer">
-        PHYSICAL SCIENCE • 5 QUESTIONS • 45 SECONDS EACH
-    </div>
-
-</section>
-
-
-<!-- RULES -->
-
-<section class="panel hidden" id="rules">
-
-    <h1>Examination Instructions</h1>
-
+<div class="card hidden" id="warning">
+    <div class="logo">⚠️</div>
+    <h2 style="color:#ff7979;text-align:center">EXAMINATION WARNING</h2>
     <div class="warning">
-        <strong>IMPORTANT EXAMINATION RULES</strong>
-        <br><br>
-        • Do not switch tabs or minimize the browser.
-        <br>
-        • Do not leave the examination page.
-        <br>
-        • External assistance is prohibited.
-        <br>
-        • Browser visibility violations may result in disqualification.
-        <br>
-        • Each question has a separate 45-second timer.
-        <br>
-        • Your first attempt is final.
-        <br>
-        • Screenshot detection cannot be guaranteed by a browser.
+        <p>
+            <strong>সতর্কবার্তা!</strong><br><br>
+            পরীক্ষা চলাকালীন Backspace/Back, মিনিমাইজ, ট্যাব পরিবর্তন, স্প্লিট স্ক্রিন, অন্য অ্যাপে যাওয়া বা প্রশ্ন কপি করার চেষ্টা করলে তা সতর্কতা হিসেবে রেকর্ড হবে।<br><br>
+            সাবমিট বাটনে ক্লিক করলে পরীক্ষা বাতিল হবে না; শুধু নিয়ম ভাঙলে সতর্কতা জমা হবে।
+        </p>
     </div>
+    <p>আমি নিয়মগুলি পড়েছি এবং মেনে চলতে সম্মত।</p>
+    <button onclick="startExam()">I AGREE & START EXAM</button>
+</div>
 
-    <label>
-        <input type="checkbox" id="agree"
-        style="width:auto;margin:0 7px 0 0">
-        I have read and agree to the examination rules.
-    </label>
-
-    <button class="btn full" onclick="begin()">
-        START EXAMINATION
-    </button>
-
-</section>
-
-
-<!-- EXAM -->
-
-<section class="panel hidden" id="exam">
-
-    <div class="exam-head">
+<div class="card hidden" id="exam">
+    <div class="topline">
         <div>
-            <div class="brand" style="font-size:17px">
-                QP <span>2.0</span>
-            </div>
-            <div class="muted" id="candidate"></div>
+            <strong>QP 2.0</strong>
+            <div class="small" id="candidateLabel"></div>
         </div>
-
-        <div class="timer" id="timer">00:45</div>
+        <div class="timer" id="timer">45s</div>
     </div>
-
-    <div class="progress">
-        <div class="progress-fill" id="progress"
-        style="width:20%"></div>
+    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="toast" id="violationToast"></div>
+    <div class="topline">
+        <span id="questionNumber">Question 1/15</span>
+        <span id="warningCount">Warnings: 0</span>
     </div>
-
-    <div class="exam-layout">
-
-        <div>
-
-            <div class="question-label" id="qnumber">
-                QUESTION 01 OF 05
-            </div>
-
-            <div class="question-text" id="qtext"></div>
-
-            <div id="options"></div>
-
-            <div class="navigation">
-
-                <button class="btn btn-light"
-                id="prev" onclick="navigate(-1)">
-                    PREVIOUS
-                </button>
-
-                <button class="btn btn-light"
-                onclick="saveAnswer()">
-                    SAVE ANSWER
-                </button>
-
-                <button class="btn"
-                id="next" onclick="navigate(1)">
-                    NEXT
-                </button>
-
-            </div>
-
-            <button class="btn full"
-            onclick="confirmSubmit()">
-                SUBMIT EXAMINATION
-            </button>
-
-        </div>
-
-        <aside class="palette">
-
-            <div class="palette-title">
-                QUESTION PALETTE
-            </div>
-
-            <div class="palette-grid" id="palette"></div>
-
-            <div class="legend">
-                <div>🟩 Answered</div>
-                <div>⬜ Not answered</div>
-                <div>🟦 Current question</div>
-                <div>🟧 Time expired</div>
-            </div>
-
-        </aside>
-
+    <div class="question" id="questionText"></div>
+    <div id="options"></div>
+    <div class="navigation">
+        <button onclick="previousQuestion()" id="prevBtn">← PREVIOUS</button>
+        <button onclick="nextQuestion()" id="nextBtn">NEXT →</button>
     </div>
+    <div class="small">ONE QUESTION • 45 SECONDS</div>
+</div>
 
-</section>
+<div class="card hidden" id="finish">
+    <div class="logo">QP 2.0</div>
+    <h2 style="text-align:center">EXAM COMPLETED</h2>
+    <p style="text-align:center;margin-top:20px">তুমি পরীক্ষার সব প্রশ্ন শেষ করেছ। তোমার উত্তর জমা দিতে নিচের বাটনে ক্লিক করো।</p>
+    <button onclick="submitExam()" id="submitBtn">FINAL SUBMISSION</button>
+    <div class="small">Please do not close this page before submission.</div>
+</div>
 
-
-<!-- RESULT -->
-
-<section class="panel hidden" id="result">
-
-    <h1>Submission Successful</h1>
-
-    <p class="muted">
-        Your examination has been submitted successfully.
-        Your result will be announced by the examination administrator.
-    </p>
-
-    <div class="footer">
-        QUESTION PRACTICE GROUP 2.0
-    </div>
-
-</section>
-
-
-<!-- DISQUALIFIED -->
-
-<section class="panel hidden" id="disqualified">
-
-    <h1 style="color:#c33c3c">
-        Examination Terminated
-    </h1>
-
-    <p class="muted">
-        Your examination attempt has been disqualified.
-        A notification has been sent to the examination administrator.
-        This attempt cannot be restarted.
-    </p>
-
-</section>
+<div class="card hidden" id="result">
+    <div class="logo">QP 2.0</div>
+    <h2 style="text-align:center">SUBMISSION SUCCESSFUL</h2>
+    <p style="text-align:center;margin:20px 0">তোমার উত্তর সফলভাবে জমা হয়েছে। পরীক্ষার ফলাফল আয়োজকদের কাছে পাঠানো হয়েছে।</p>
+    <h2 style="text-align:center;color:#9c82ff">THANK YOU!</h2>
+</div>
 
 </div>
 
-
 <script>
-
-let state = null;
-let current = 0;
-let answers = {};
-let remaining = [];
 let questions = [];
+let answers = {};
+let questionDurations = {};
+let current = 0;
+let remaining = 45;
 let timerInterval = null;
-let locked = false;
+let candidate = "";
+let warnings = 0;
+let started = false;
 let submitted = false;
-let localDeadline = 0;
-let navigating = false;
-
-const $ = id => document.getElementById(id);
+let questionStartedAt = 0;
+let lastViolationByType = {};
+let initialViewportWidth = window.innerWidth;
+let initialViewportHeight = window.innerHeight;
+let resizeBaselineReady = false;
 
 function show(id) {
-    ["welcome","rules","exam","result","disqualified"]
-    .forEach(x => $(x).classList.add("hidden"));
-
-    $(id).classList.remove("hidden");
-}
-
-async function api(url, data={}) {
-    const r = await fetch(url,{
-        method:"POST",
-        headers:{"Content-Type":"application/json"},
-        body:JSON.stringify(data)
+    ["welcome", "warning", "exam", "finish", "result"].forEach(x => {
+        document.getElementById(x).classList.add("hidden");
     });
-
-    const j = await r.json();
-
-    if (!r.ok) throw new Error(j.error || "Request failed");
-
-    return j;
+    document.getElementById(id).classList.remove("hidden");
 }
 
-async function register() {
-    const name = $("name").value.trim();
+function showToast(msg) {
+    const el = document.getElementById("violationToast");
+    if (!el) return;
+    el.textContent = msg;
+    el.style.display = "block";
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.style.display = "none"; }, 3500);
+}
 
+function flushQuestionTime() {
+    if (!started || submitted || !questionStartedAt) return;
+    const spent = (Date.now() - questionStartedAt) / 1000;
+    questionDurations[current] = (questionDurations[current] || 0) + spent;
+    questionStartedAt = Date.now();
+}
+
+async function registerCandidate() {
+    const name = document.getElementById("candidateName").value.trim();
     if (name.length < 2) {
-        alert("Please enter your full name.");
+        alert("সঠিক নাম লিখো।");
         return;
     }
-
     try {
-        const data = await api("/api/register",{name});
-
-        if (data.status === "existing") {
-            alert("This name has already used an examination attempt.");
+        const response = await fetch("/start", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name })
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            alert(data.error || "Unable to start.");
             return;
         }
-
-        state = data;
-        show("rules");
-
-    } catch(e) {
-        alert(e.message);
+        candidate = name;
+        questions = data.questions;
+        show("warning");
+    } catch (e) {
+        alert("Server connection error.");
     }
 }
 
-async function begin() {
-    if (!$("agree").checked) {
-        alert("Please accept the examination rules.");
-        return;
-    }
-
-    try {
-        state = await api("/api/begin");
-        loadState();
-    } catch(e) {
-        alert(e.message);
-    }
-}
-
-function loadState() {
-    if (state.status === "disqualified") {
-        show("disqualified");
-        return;
-    }
-
-    if (state.status === "submitted") {
-        show("result");
-        return;
-    }
-
-    questions = state.questions;
-    answers = state.answers;
-    remaining = state.remaining;
-    current = state.current;
-
-    $("candidate").textContent = state.name;
-
+function startExam() {
+    if (started) return;
+    started = true;
+    history.pushState({ exam: true }, "", location.href);
+    initialViewportWidth = window.innerWidth;
+    initialViewportHeight = window.innerHeight;
+    resizeBaselineReady = true;
     show("exam");
-    render();
+    document.getElementById("candidateLabel").textContent = candidate;
+    loadQuestion();
 }
 
-function render() {
-    if (locked || submitted) return;
+function loadQuestion() {
+    clearInterval(timerInterval);
+    if (current >= questions.length) {
+        show("finish");
+        return;
+    }
+    remaining = 45;
+    questionStartedAt = Date.now();
 
     const q = questions[current];
+    document.getElementById("questionNumber").textContent = `Question ${current + 1}/${questions.length}`;
+    document.getElementById("questionText").textContent = q.q;
+    document.getElementById("progressBar").style.width = `${((current + 1) / questions.length) * 100}%`;
+    document.getElementById("timer").textContent = `${remaining}s`;
+    document.getElementById("prevBtn").disabled = current === 0;
+    document.getElementById("nextBtn").textContent = current === questions.length - 1 ? "FINISH →" : "NEXT →";
 
-    $("qnumber").textContent =
-        `QUESTION ${String(current+1).padStart(2,"0")} OF 05`;
-
-    $("qtext").textContent = q.q;
-
-    $("progress").style.width =
-        ((current+1)/5*100)+"%";
-
-    $("prev").disabled = current === 0;
-
-    $("next").textContent =
-        current === 4 ? "FINISH" : "NEXT";
-
-    const box = $("options");
+    const box = document.getElementById("options");
     box.innerHTML = "";
-
-    q.o.forEach((option,index) => {
-
+    q.o.forEach((option, index) => {
         const div = document.createElement("div");
         div.className = "option";
-
-        if (answers[current] === index) {
-            div.classList.add("selected");
-        }
-
-        const key = document.createElement("span");
-        key.className = "option-key";
-        key.textContent = String.fromCharCode(65+index);
-
-        const label = document.createElement("span");
-        label.textContent = option;
-
-        div.append(key,label);
-
-        div.onclick = () => select(index);
-
+        div.textContent = `${String.fromCharCode(65 + index)}. ${option}`;
+        if (answers[current] === index) div.classList.add("selected");
+        div.onclick = () => selectOption(index, div);
         box.appendChild(div);
     });
 
-    renderPalette();
-    startTimer();
-}
-
-function renderPalette() {
-    const box = $("palette");
-    box.innerHTML = "";
-
-    for(let i=0;i<5;i++) {
-        const b = document.createElement("button");
-
-        b.className = "palette-btn";
-
-        if (answers[i] !== undefined) {
-            b.classList.add("answered");
-        }
-
-        if (remaining[i] <= 0) {
-            b.classList.add("expired");
-        }
-
-        if (i === current) {
-            b.classList.add("current");
-        }
-
-        b.textContent = i+1;
-
-        b.onclick = () => goTo(i);
-
-        box.appendChild(b);
-    }
-}
-
-function select(index) {
-    if (locked) return;
-
-    answers[current] = index;
-
-    document.querySelectorAll(".option")
-    .forEach((el,i) => {
-        el.classList.toggle("selected",i===index);
-    });
-
-    renderPalette();
-}
-
-async function saveAnswer() {
-    if (locked) return;
-
-    try {
-        const data = await api("/api/answer",{
-            question:current,
-            answer:answers[current] ?? null
-        });
-
-        remaining = data.remaining;
-        answers = data.answers;
-
-        renderPalette();
-        alert("Answer saved successfully.");
-
-    } catch(e) {
-        handleError(e);
-    }
-}
-
-async function goTo(index) {
-    if (locked || index === current) return;
-
-    try {
-        const data = await api("/api/navigate",{
-            target:index,
-            answer:answers[current] ?? null
-        });
-
-        remaining = data.remaining;
-        answers = data.answers;
-        current = data.current;
-
-        render();
-
-    } catch(e) {
-        handleError(e);
-    }
-}
-
-async function navigate(direction) {
-    const target = current+direction;
-
-    if (target < 0) return;
-
-    if (target >= 5) {
-        confirmSubmit();
-        return;
-    }
-
-    await goTo(target);
-}
-
-function startTimer() {
-    clearInterval(timerInterval);
-
-    localDeadline = Date.now() + remaining[current]*1000;
-
-    updateTimer();
-
-    timerInterval = setInterval(async () => {
-        const seconds = Math.max(
-            0,Math.ceil((localDeadline-Date.now())/1000)
-        );
-
-        $("timer").textContent =
-            "00:"+String(seconds).padStart(2,"0");
-
-        $("timer").classList.toggle("danger",seconds<=10);
-
-        if (seconds <= 0) {
+    timerInterval = setInterval(() => {
+        remaining--;
+        const t = document.getElementById("timer");
+        t.textContent = `${remaining}s`;
+        t.style.color = remaining <= 10 ? "#ff7777" : "#bda8ff";
+        if (remaining <= 0) {
             clearInterval(timerInterval);
-            await timeExpired();
+            flushQuestionTime();
+            current++;
+            loadQuestion();
         }
-    },200);
+    }, 1000);
 }
 
-function updateTimer() {
-    const seconds = Math.max(
-        0,Math.ceil((localDeadline-Date.now())/1000)
-    );
-
-    $("timer").textContent =
-        "00:"+String(seconds).padStart(2,"0");
-
-    $("timer").classList.toggle("danger",seconds<=10);
+function selectOption(index, element) {
+    answers[current] = index;
+    document.querySelectorAll(".option").forEach(x => x.classList.remove("selected"));
+    element.classList.add("selected");
 }
 
-async function timeExpired() {
-    if (locked || submitted) return;
+function nextQuestion() {
+    clearInterval(timerInterval);
+    flushQuestionTime();
+    if (current < questions.length - 1) {
+        current++;
+        loadQuestion();
+    } else {
+        show("finish");
+    }
+}
+
+function previousQuestion() {
+    clearInterval(timerInterval);
+    flushQuestionTime();
+    if (current > 0) {
+        current--;
+        loadQuestion();
+    }
+}
+
+async function recordViolation(type, detail = "") {
+    if (!started || submitted) return;
+    const now = Date.now();
+    if (now - (lastViolationByType[type] || 0) < 2500) return;
+    lastViolationByType[type] = now;
+
+    warnings++;
+    const wc = document.getElementById("warningCount");
+    if (wc) wc.textContent = `Warnings: ${warnings}`;
+    showToast(`সতর্কতা (${type}) রেকর্ড হয়েছে।`);
 
     try {
-        const data = await api("/api/expire",{
-            question:current,
-            answer:answers[current] ?? null
+        await fetch("/violation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ type, detail, question: current + 1 })
         });
-
-        answers = data.answers;
-        remaining = data.remaining;
-
-        if (current < 4) {
-            current++;
-            render();
-        } else {
-            confirmSubmit(true);
-        }
-
-    } catch(e) {
-        handleError(e);
-    }
+    } catch (e) {}
 }
 
-function confirmSubmit(auto=false) {
-    if (locked || submitted) return;
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden) recordViolation("Tab/App Switch or Minimize");
+});
+window.addEventListener("blur", () => {
+    if (started && !submitted) recordViolation("Window Focus Lost");
+});
 
-    if (!auto) {
-        if (!confirm("Are you sure you want to submit your examination?")) {
-            return;
-        }
+document.addEventListener("keydown", (e) => {
+    if (!started || submitted) return;
+    const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+    const isInput = tag === "input" || tag === "textarea";
+    if ((e.key === "Backspace" && !isInput) || (e.altKey && e.key === "ArrowLeft")) {
+        e.preventDefault();
+        recordViolation("Backspace/Back Key Blocked");
     }
+});
+window.addEventListener("popstate", () => {
+    if (!started || submitted) return;
+    history.pushState({ exam: true }, "", location.href);
+    recordViolation("Browser Back Navigation");
+});
 
-    submitExam();
-}
+window.addEventListener("resize", () => {
+    if (!started || submitted || !resizeBaselineReady) return;
+    const dw = Math.abs(window.innerWidth - initialViewportWidth);
+    const dh = Math.abs(window.innerHeight - initialViewportHeight);
+    if (dw > 140 || dh > 180) {
+        recordViolation("Split-Screen / Window Resize", `${window.innerWidth}x${window.innerHeight}`);
+    }
+});
+
+["copy", "cut", "contextmenu"].forEach(ev => {
+    document.addEventListener(ev, (e) => {
+        if (!started || submitted) return;
+        e.preventDefault();
+        recordViolation(`Copy/Context Blocked (${ev})`);
+    });
+});
 
 async function submitExam() {
-    if (locked || submitted) return;
+    if (submitted) return;
+    if (!confirm("তুমি কি নিশ্চিত যে পরীক্ষা জমা দিতে চাও?")) return;
 
-    locked = true;
+    flushQuestionTime();
+    submitted = true;
     clearInterval(timerInterval);
 
+    const button = document.getElementById("submitBtn");
+    button.disabled = true;
+    button.textContent = "SUBMITTING...";
+
     try {
-        await api("/api/submit",{
-            answers:answers
+        const response = await fetch("/submit", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ answers, durations: questionDurations })
         });
-
-        submitted = true;
+        const data = await response.json();
+        if (!response.ok) {
+            submitted = false;
+            button.disabled = false;
+            button.textContent = "FINAL SUBMISSION";
+            alert(data.error || "Submission failed.");
+            return;
+        }
         show("result");
-
-    } catch(e) {
-        locked = false;
-        handleError(e);
+    } catch (e) {
+        submitted = false;
+        button.disabled = false;
+        button.textContent = "RETRY SUBMISSION";
+        alert("Network error. Please try again.");
     }
 }
-
-
-// =====================================
-// BROWSER VIOLATION MONITORING
-// =====================================
-
-let violationSent = false;
-
-async function reportViolation(reason) {
-    if (!state || locked || submitted || violationSent) return;
-
-    violationSent = true;
-    locked = true;
-
-    clearInterval(timerInterval);
-
-    try {
-        await api("/api/violation",{reason});
-    } catch(e) {}
-
-    show("disqualified");
-}
-
-document.addEventListener("visibilitychange",()=>{
-    if (document.hidden) {
-        reportViolation("Browser tab hidden or application minimized");
-    }
-});
-
-window.addEventListener("blur",()=>{
-    reportViolation("Browser window lost focus");
-});
-
-window.addEventListener("pagehide",()=>{
-    if (state && !submitted && !locked) {
-        // Browser page left: server-side attempt remains active.
-        // Pagehide is not used as proof of cheating.
-    }
-});
-
-// Block common context menu / selection actions
-document.addEventListener("contextmenu",e=>{
-    if (state && !submitted) e.preventDefault();
-});
-
-// Back-navigation guard
-history.pushState({exam:true},"","#exam");
-
-window.addEventListener("popstate",()=>{
-    if (state && !submitted && !locked) {
-        reportViolation("Back navigation attempted");
-        history.pushState({exam:true},"","#exam");
-    }
-});
-
-function handleError(e) {
-    if (e.message.toLowerCase().includes("disqualified")) {
-        locked = true;
-        show("disqualified");
-    } else {
-        alert(e.message);
-    }
-}
-
 </script>
 </body>
 </html>
 """
 
-
-# =========================================
-# ROUTES
-# =========================================
+# ==================================
+# SERVER ROUTES
+# ==================================
 
 @app.route("/")
 def home():
     return render_template_string(HTML)
 
 
-@app.route("/api/register", methods=["POST"])
-def register():
+@app.route("/start", methods=["POST"])
+def start():
     data = request.get_json(silent=True) or {}
-
-    name = str(data.get("name","")).strip()
-    name = re.sub(r"\s+"," ",name)
+    name = str(data.get("name", "")).strip()
 
     if len(name) < 2 or len(name) > 60:
-        return jsonify(error="Invalid candidate name."),400
+        return jsonify({"error": "Invalid name"}), 400
 
-    name_key = name.casefold()
+    if session.get("exam_started"):
+        return jsonify({"error": "Exam already started"}), 403
 
-    with db_lock:
-        con = connect_db()
+    session["exam_started"] = True
+    session["name"] = name
+    session["start_time"] = time.time()
+    session["warnings"] = 0
+    session["violation_log"] = {}
+    session["submitted"] = False
 
-        old = con.execute(
-            "SELECT status FROM attempts WHERE name_key=?",
-            (name_key,)
-        ).fetchone()
-
-        if old:
-            con.close()
-            return jsonify(
-                error="This name already has an attempt.",
-                status="existing"
-            ),409
-
-        token = secrets.token_urlsafe(32)
-
-        con.execute("""
-            INSERT INTO attempts
-            (name_key,name,token,status,current_q,answers,
-             remaining,warnings,created)
-            VALUES(?,?,?,?,?,?,?,?,?)
-        """,(
-            name_key,
-            name,
-            token,
-            "registered",
-            0,
-            json.dumps({}),
-            json.dumps([EXAM_TIME]*TOTAL_QUESTIONS),
-            0,
-            time.time()
-        ))
-
-        con.commit()
-        con.close()
-
-    session.clear()
-    session["exam_token"] = token
-
-    return jsonify({
-        "status":"registered",
-        "name":name
-    })
+    public_questions = [{"q": q["q"], "o": q["o"]} for q in QUESTIONS]
+    return jsonify({"questions": public_questions})
 
 
-@app.route("/api/begin",methods=["POST"])
-def begin():
-    row = get_attempt()
-
-    if not row:
-        return jsonify(error="Attempt not found."),403
-
-    if row["status"] == "disqualified":
-        return jsonify(error="Disqualified."),403
-
-    if row["status"] == "submitted":
-        return jsonify(error="Already submitted."),403
-
-    if row["status"] == "registered":
-        save_row(
-            row["token"],
-            status="active",
-            start_time=time.time()
-        )
-
-    row = get_attempt()
-
-    if row["status"] != "active":
-        return jsonify(error="Exam unavailable."),403
-
-    return jsonify(public_state(row))
-
-
-@app.route("/api/state",methods=["POST"])
-def get_state():
-    row = get_attempt()
-
-    if not row:
-        return jsonify(error="Attempt not found."),403
-
-    return jsonify(public_state(row))
-
-
-@app.route("/api/answer",methods=["POST"])
-def answer():
-    row = get_attempt()
-
-    if not row or row["status"] != "active":
-        return jsonify(error="Exam unavailable."),403
-
-    data = request.get_json(silent=True) or {}
-
-    q = data.get("question")
-    selected = data.get("answer")
-
-    if q != row["current_q"]:
-        return jsonify(error="Invalid question."),400
-
-    if selected is not None:
-        if not isinstance(selected,int) or selected not in range(4):
-            return jsonify(error="Invalid option."),400
-
-    values = json.loads(row["answers"])
-
-    if selected is not None:
-        values[str(q)] = selected
-
-    save_row(row["token"],answers=json.dumps(values))
-
-    updated = get_attempt()
-
-    return jsonify({
-        "answers":values,
-        "remaining":json.loads(updated["remaining"])
-    })
-
-
-@app.route("/api/navigate",methods=["POST"])
-def navigate():
-    row = get_attempt()
-
-    if not row or row["status"] != "active":
-        return jsonify(error="Exam unavailable."),403
-
-    data = request.get_json(silent=True) or {}
-
-    target = data.get("target")
-    selected = data.get("answer")
-
-    if not isinstance(target,int) or target not in range(5):
-        return jsonify(error="Invalid question."),400
-
-    old_q = row["current_q"]
-    remaining = json.loads(row["remaining"])
-    answers = json.loads(row["answers"])
-
-    if selected is not None:
-        if not isinstance(selected,int) or selected not in range(4):
-            return jsonify(error="Invalid option."),400
-        answers[str(old_q)] = selected
-
-    save_row(
-        row["token"],
-        current_q=target,
-        answers=json.dumps(answers)
-    )
-
-    updated = get_attempt()
-
-    return jsonify({
-        "current":target,
-        "answers":answers,
-        "remaining":json.loads(updated["remaining"])
-    })
-
-
-@app.route("/api/expire",methods=["POST"])
-def expire():
-    row = get_attempt()
-
-    if not row or row["status"] != "active":
-        return jsonify(error="Exam unavailable."),403
-
-    data = request.get_json(silent=True) or {}
-    q = data.get("question")
-
-    if q != row["current_q"]:
-        return jsonify(error="Invalid question."),400
-
-    remaining = json.loads(row["remaining"])
-    answers = json.loads(row["answers"])
-
-    remaining[q] = 0
-
-    selected = data.get("answer")
-
-    if selected is not None:
-        if isinstance(selected,int) and selected in range(4):
-            answers[str(q)] = selected
-
-    save_row(
-        row["token"],
-        remaining=json.dumps(remaining),
-        answers=json.dumps(answers)
-    )
-
-    return jsonify({
-        "remaining":remaining,
-        "answers":answers
-    })
-
-
-@app.route("/api/violation",methods=["POST"])
+@app.route("/violation", methods=["POST"])
 def violation():
-    row = get_attempt()
-
-    if not row or row["status"] != "active":
-        return jsonify(error="Exam unavailable."),403
+    if not session.get("exam_started"):
+        return jsonify({"error": "Not started"}), 403
+    if session.get("submitted"):
+        return jsonify({"error": "Already submitted"}), 403
 
     data = request.get_json(silent=True) or {}
+    v_type = str(data.get("type", "Unknown"))[:80]
+    q_num = data.get("question", "?")
 
-    reason = str(data.get("reason","Browser violation"))[:150]
+    vlog = session.get("violation_log", {})
+    vlog[v_type] = vlog.get(v_type, 0) + 1
+    session["violation_log"] = vlog
 
-    disqualify(row,reason)
+    total_w = session.get("warnings", 0) + 1
+    session["warnings"] = total_w
 
-    return jsonify({"status":"disqualified"})
+    name = session.get("name", "Unknown")
+    send_telegram(
+        f"⚠️ QP 2.0 | VIOLATION ALERT\n"
+        f"👤 Candidate: {name}\n"
+        f"❓ Question: {q_num}/{len(QUESTIONS)}\n"
+        f"🚫 Type: {v_type}\n"
+        f"🔢 Total Warnings: {total_w}"
+    )
+
+    return jsonify({"status": "recorded", "warnings": total_w})
 
 
-@app.route("/api/submit",methods=["POST"])
+@app.route("/submit", methods=["POST"])
 def submit():
-    row = get_attempt()
-
-    if not row:
-        return jsonify(error="Attempt not found."),403
-
-    if row["status"] == "disqualified":
-        return jsonify(error="Disqualified."),403
-
-    if row["status"] == "submitted":
-        return jsonify(error="Already submitted."),403
-
-    if row["status"] != "active":
-        return jsonify(error="Exam not started."),403
+    if not session.get("exam_started"):
+        return jsonify({"error": "Exam not started"}), 403
+    if session.get("submitted"):
+        return jsonify({"error": "Already submitted"}), 403
 
     data = request.get_json(silent=True) or {}
+    answers = data.get("answers", {})
+    durations = data.get("durations", {})
 
-    answers = json.loads(row["answers"])
-    remaining = json.loads(row["remaining"])
+    if not isinstance(answers, dict):
+        return jsonify({"error": "Invalid answers"}), 400
 
-    # Use server-stored saved answers, not client score.
+    elapsed = time.time() - session.get("start_time", time.time())
+    if elapsed < 0:
+        return jsonify({"error": "Invalid exam time"}), 400
+    if elapsed > (len(QUESTIONS) * QUESTION_TIME + 300):
+        return jsonify({"error": "Exam submission time exceeded"}), 403
+
     correct = 0
     wrong = 0
     unanswered = 0
 
-    for i,q in enumerate(QUESTIONS):
+    for i, question in enumerate(QUESTIONS):
         selected = answers.get(str(i))
-
         if selected is None:
             unanswered += 1
-        elif selected == q["a"]:
+            continue
+        try:
+            selected = int(selected)
+        except (ValueError, TypeError):
+            wrong += 1
+            continue
+        if selected == question["a"]:
             correct += 1
         else:
             wrong += 1
 
-    score = correct
-    elapsed = int(time.time()-row["start_time"])
+    total = len(QUESTIONS)
+    name = session.get("name", "Unknown")
+    warning_total = session.get("warnings", 0)
+    vlog = session.get("violation_log", {})
 
-    with db_lock:
-        con = connect_db()
+    breakdown = ", ".join(f"{k}: {v}" for k, v in vlog.items()) if vlog else "None"
+    avg_q = (elapsed / total) if total else 0
 
-        latest = con.execute(
-            "SELECT status FROM attempts WHERE token=?",
-            (row["token"],)
-        ).fetchone()
-
-        if not latest or latest["status"] != "active":
-            con.close()
-            return jsonify(error="Attempt unavailable."),403
-
-        con.execute(
-            "UPDATE attempts SET status=?, score=? WHERE token=?",
-            ("submitted",score,row["token"])
-        )
-
-        con.commit()
-        con.close()
+    per_q_summary = ""
+    if isinstance(durations, dict) and durations:
+        parts = []
+        for i in range(total):
+            sec = durations.get(str(i), durations.get(i))
+            if isinstance(sec, (int, float)):
+                parts.append(f"Q{i+1}:{round(sec,1)}s")
+        if parts:
+            per_q_summary = "\n🕒 Per-Q: " + " ".join(parts)
 
     report = (
-        "🏆 QP 2.0 | EXAM RESULT\n"
+        "🏆 QP 2.0 | EXAM REPORT\n"
         "━━━━━━━━━━━━━━━━━━\n"
-        f"Candidate: {row['name']}\n"
-        f"Subject: Physical Science\n"
-        f"Score: {score}/5\n"
-        f"Correct: {correct}\n"
-        f"Wrong: {wrong}\n"
-        f"Unanswered: {unanswered}\n"
-        f"Duration: {elapsed//60}m {elapsed%60}s\n"
-        f"Warnings: {row['warnings']}\n"
-        "━━━━━━━━━━━━━━━━━━"
+        f"👤 Candidate: {name}\n"
+        f"📚 Subject: Physical Science\n"
+        f"📝 Score: {correct}/{total}\n"
+        f"✅ Correct: {correct}\n"
+        f"❌ Wrong: {wrong}\n"
+        f"⚪ Unanswered: {unanswered}\n"
+        f"⏱ Total Time: {format_duration(elapsed)} (avg {avg_q:.1f}s/q)\n"
+        f"⚠️ Warnings: {warning_total} ({breakdown})"
+        f"{per_q_summary}\n"
+        "━━━━━━━━━━━━━━━━━━\n"
+        "QUESTION PRACTICE GROUP 2.0"
     )
 
-    telegram(report)
+    session["submitted"] = True
+    telegram_ok = send_telegram(report)
 
-    return jsonify({
-        "status":"success",
-        "score":score
-    })
+    print("\n" + report + "\n")
+    print("Telegram sent:", telegram_ok)
 
+    return jsonify({"status": "success"})
 
-@app.route("/health")
-def health():
-    return jsonify(status="ok",service="QP 2.0 Exam")
-
-
-# =========================================
-# SERVER
-# =========================================
 
 if __name__ == "__main__":
-    app.run(
-        host="0.0.0.0",
-        port=int(os.environ.get("PORT",5000)),
-        debug=False
-    )
+    print("=" * 40)
+    print("QP 2.0 PHYSICS EXAM SERVER")
+    print("Open: http://127.0.0.1:5000")
+    print("=" * 40)
+    app.run(host="0.0.0.0", port=5000, debug=False)
