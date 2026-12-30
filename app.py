@@ -192,9 +192,14 @@ def save_row(token, **fields):
         return
 
     allowed = {
-        "status", "current_q", "answers",
-        "remaining", "warnings", "score"
-    }
+    "status",
+    "current_q",
+    "answers",
+    "remaining",
+    "warnings",
+    "score",
+    "start_time"
+}
 
     for key in fields:
         if key not in allowed:
