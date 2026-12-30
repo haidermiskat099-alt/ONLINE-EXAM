@@ -1,7 +1,10 @@
 from flask import Flask, request, session, jsonify, render_template_string
 import requests
+import threading
 import time
+import json
 import os
+import re
 
 app = Flask(__name__)
 
@@ -22,6 +25,9 @@ ADMIN_CHAT_ID = os.environ.get(
 
 EXAM_TITLE = "QP 2.0 | ONE TIME EXAM"
 QUESTION_TIME = 45
+RESULTS_FILE = os.environ.get("RESULTS_FILE", "exam_results.json")
+
+DATA_LOCK = threading.Lock()
 
 # ==================================
 # PHYSICS QUESTIONS
@@ -47,19 +53,50 @@ QUESTIONS = [
 ]
 
 # ==================================
-# TELEGRAM REPORT
+# STORAGE & TELEGRAM HELPERS
 # ==================================
 
-def send_telegram(message: str) -> bool:
-    if not BOT_TOKEN or not ADMIN_CHAT_ID:
-        print("Telegram credentials not configured.")
-        return False
+def normalize_name(name: str) -> str:
+    return re.sub(r"\s+", " ", name.strip().lower())
 
+
+def load_store() -> dict:
+    if not os.path.exists(RESULTS_FILE):
+        return {"blocked_names": [], "records": []}
+    try:
+        with open(RESULTS_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if not isinstance(data, dict):
+                return {"blocked_names": [], "records": []}
+            data.setdefault("blocked_names", [])
+            data.setdefault("records", [])
+            return data
+    except Exception as e:
+        print("Store load error:", e)
+        return {"blocked_names": [], "records": []}
+
+
+def save_store(data: dict) -> None:
+    try:
+        with open(RESULTS_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+    except Exception as e:
+        print("Store save error:", e)
+
+
+def format_duration(seconds_val: float) -> str:
+    sec = max(0, int(seconds_val))
+    return f"{sec // 60}m {sec % 60}s"
+
+
+def send_telegram_to(chat_id: str, message: str) -> bool:
+    if not BOT_TOKEN or not chat_id:
+        return False
     try:
         url = f"https://api.telegram.org/bot{BOT_TOKEN}/sendMessage"
         response = requests.post(
             url,
-            data={"chat_id": ADMIN_CHAT_ID, "text": message},
+            data={"chat_id": str(chat_id), "text": message},
             timeout=15,
         )
         if not response.ok:
@@ -70,9 +107,62 @@ def send_telegram(message: str) -> bool:
         return False
 
 
-def format_duration(seconds_val: float) -> str:
-    sec = max(0, int(seconds_val))
-    return f"{sec // 60}m {sec % 60}s"
+def build_results_list() -> str:
+    with DATA_LOCK:
+        store = load_store()
+        records = store.get("records", [])
+
+    if not records:
+        return "📋 এখনো কোনো পরীক্ষার রেকর্ড জমা পড়েনি।"
+
+    lines = ["NAME       CHEAT      MARKS       TIME", ""]
+    for idx, rec in enumerate(records, start=1):
+        name = str(rec.get("name", "Unknown"))
+        cheat = "YES ✅" if rec.get("cheat") else "NO ❌"
+        marks = str(rec.get("marks", "-"))
+        time_str = str(rec.get("time", "-"))
+        lines.append(f"{idx}. {name}   {cheat}   {marks}   {time_str}")
+
+    return "\n".join(lines)
+
+
+def poll_telegram_commands():
+    offset = None
+    while True:
+        try:
+            params = {"timeout": 25}
+            if offset is not None:
+                params["offset"] = offset
+            url = f"https://api.telegram.org/bot{BOT_TOKEN}/getUpdates"
+            resp = requests.get(url, params=params, timeout=35)
+            if not resp.ok:
+                time.sleep(5)
+                continue
+
+            payload = resp.json()
+            for upd in payload.get("result", []):
+                offset = upd["update_id"] + 1
+                msg = upd.get("message") or upd.get("edited_message") or {}
+                text = (msg.get("text") or "").strip()
+                chat_id = str((msg.get("chat") or {}).get("id", ""))
+
+                if not text or not chat_id:
+                    continue
+
+                # Only allow configured admin/group chat to fetch or reset results
+                if str(ADMIN_CHAT_ID) and chat_id != str(ADMIN_CHAT_ID):
+                    continue
+
+                cmd = text.split()[0].split("@")[0].lower()
+                if cmd in ("/results", "/list", "/leaderboard"):
+                    send_telegram_to(chat_id, build_results_list())
+                elif cmd == "/reset_results":
+                    with DATA_LOCK:
+                        save_store({"blocked_names": [], "records": []})
+                    send_telegram_to(chat_id, "🧹 ফ্রেশ লিস্ট ও ব্লকড নাম রিসেট করা হয়েছে।")
+        except Exception as e:
+            print("Polling error:", e)
+            time.sleep(5)
 
 
 # ==================================
@@ -148,16 +238,13 @@ button:disabled { opacity: .5; }
 .navigation { display: flex; gap: 10px; }
 .navigation button { flex: 1; }
 .small { color: #9297b5; font-size: 12px; margin-top: 15px; text-align: center; }
-#warningCount { color: #ffadad; font-size: 13px; }
-.toast {
-    background: rgba(255, 80, 80, 0.16);
-    border: 1px solid rgba(255, 110, 110, 0.55);
-    color: #ffd0d0;
-    padding: 10px 12px;
-    border-radius: 10px;
-    font-size: 13px;
-    margin-bottom: 14px;
-    display: none;
+.prevented-box {
+    border: 1px solid #ff5c5c;
+    background: rgba(255, 60, 60, 0.14);
+    padding: 18px;
+    border-radius: 14px;
+    margin: 18px 0;
+    text-align: center;
 }
 </style>
 </head>
@@ -180,8 +267,8 @@ button:disabled { opacity: .5; }
     <div class="warning">
         <p>
             <strong>সতর্কবার্তা!</strong><br><br>
-            পরীক্ষা চলাকালীন Backspace/Back, মিনিমাইজ, ট্যাব পরিবর্তন, স্প্লিট স্ক্রিন, অন্য অ্যাপে যাওয়া বা প্রশ্ন কপি করার চেষ্টা করলে তা সতর্কতা হিসেবে রেকর্ড হবে।<br><br>
-            সাবমিট বাটনে ক্লিক করলে পরীক্ষা বাতিল হবে না; শুধু নিয়ম ভাঙলে সতর্কতা জমা হবে।
+            Backspace/Back, মিনিমাইজ, ট্যাব পরিবর্তন, স্প্লিট স্ক্রিন বা কপি করার চেষ্টা করলে সাথে সাথেই পরীক্ষা আটকে যাবে।<br><br>
+            সাবমিট বাটনে ক্লিক করলে পরীক্ষা বাতিল হবে না।
         </p>
     </div>
     <p>আমি নিয়মগুলি পড়েছি এবং মেনে চলতে সম্মত।</p>
@@ -197,10 +284,9 @@ button:disabled { opacity: .5; }
         <div class="timer" id="timer">45s</div>
     </div>
     <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
-    <div class="toast" id="violationToast"></div>
     <div class="topline">
         <span id="questionNumber">Question 1/15</span>
-        <span id="warningCount">Warnings: 0</span>
+        <span style="color:#ffadad;font-size:13px">Strict Lock Active</span>
     </div>
     <div class="question" id="questionText"></div>
     <div id="options"></div>
@@ -222,8 +308,16 @@ button:disabled { opacity: .5; }
 <div class="card hidden" id="result">
     <div class="logo">QP 2.0</div>
     <h2 style="text-align:center">SUBMISSION SUCCESSFUL</h2>
-    <p style="text-align:center;margin:20px 0">তোমার উত্তর সফলভাবে জমা হয়েছে। পরীক্ষার ফলাফল আয়োজকদের কাছে পাঠানো হয়েছে।</p>
+    <p style="text-align:center;margin:20px 0">তোমার পরীক্ষা সাবমিট হয়ে গেছে।</p>
     <h2 style="text-align:center;color:#9c82ff">THANK YOU!</h2>
+</div>
+
+<div class="card hidden" id="prevented">
+    <div class="logo">🚫</div>
+    <h2 style="color:#ff7676;text-align:center">Your exam has been prevented.</h2>
+    <div class="prevented-box">
+        <p id="preventReason">নিয়ম ভঙ্গের কারণে পরীক্ষা আটকে দেওয়া হয়েছে। এই নাম দিয়ে আর পরীক্ষা দেওয়া যাবে না।</p>
+    </div>
 </div>
 
 </div>
@@ -236,33 +330,23 @@ let current = 0;
 let remaining = 45;
 let timerInterval = null;
 let candidate = "";
-let warnings = 0;
 let started = false;
 let submitted = false;
+let prevented = false;
 let questionStartedAt = 0;
-let lastViolationByType = {};
 let initialViewportWidth = window.innerWidth;
 let initialViewportHeight = window.innerHeight;
 let resizeBaselineReady = false;
 
 function show(id) {
-    ["welcome", "warning", "exam", "finish", "result"].forEach(x => {
+    ["welcome", "warning", "exam", "finish", "result", "prevented"].forEach(x => {
         document.getElementById(x).classList.add("hidden");
     });
     document.getElementById(id).classList.remove("hidden");
 }
 
-function showToast(msg) {
-    const el = document.getElementById("violationToast");
-    if (!el) return;
-    el.textContent = msg;
-    el.style.display = "block";
-    clearTimeout(el._t);
-    el._t = setTimeout(() => { el.style.display = "none"; }, 3500);
-}
-
 function flushQuestionTime() {
-    if (!started || submitted || !questionStartedAt) return;
+    if (!started || submitted || prevented || !questionStartedAt) return;
     const spent = (Date.now() - questionStartedAt) / 1000;
     questionDurations[current] = (questionDurations[current] || 0) + spent;
     questionStartedAt = Date.now();
@@ -282,6 +366,13 @@ async function registerCandidate() {
         });
         const data = await response.json();
         if (!response.ok) {
+            if (data.prevented) {
+                prevented = true;
+                document.getElementById("preventReason").textContent =
+                    "Your exam has been prevented. এই নাম দিয়ে আর পরীক্ষা দেওয়া যাবে না।";
+                show("prevented");
+                return;
+            }
             alert(data.error || "Unable to start.");
             return;
         }
@@ -294,7 +385,7 @@ async function registerCandidate() {
 }
 
 function startExam() {
-    if (started) return;
+    if (started || prevented) return;
     started = true;
     history.pushState({ exam: true }, "", location.href);
     initialViewportWidth = window.innerWidth;
@@ -307,6 +398,7 @@ function startExam() {
 
 function loadQuestion() {
     clearInterval(timerInterval);
+    if (prevented) return;
     if (current >= questions.length) {
         show("finish");
         return;
@@ -373,67 +465,70 @@ function previousQuestion() {
     }
 }
 
-async function recordViolation(type, detail = "") {
-    if (!started || submitted) return;
-    const now = Date.now();
-    if (now - (lastViolationByType[type] || 0) < 2500) return;
-    lastViolationByType[type] = now;
+async function triggerPrevention(type, detail = "") {
+    if (!started || submitted || prevented) return;
+    prevented = true;
+    clearInterval(timerInterval);
+    flushQuestionTime();
 
-    warnings++;
-    const wc = document.getElementById("warningCount");
-    if (wc) wc.textContent = `Warnings: ${warnings}`;
-    showToast(`সতর্কতা (${type}) রেকর্ড হয়েছে।`);
+    document.getElementById("preventReason").textContent =
+        `Your exam has been prevented. (${type})`;
+    show("prevented");
 
     try {
-        await fetch("/violation", {
+        await fetch("/prevent", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ type, detail, question: current + 1 })
+            keepalive: true,
+            body: JSON.stringify({
+                type,
+                detail,
+                question: current + 1,
+                durations: questionDurations
+            })
         });
     } catch (e) {}
 }
 
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) recordViolation("Tab/App Switch or Minimize");
-});
-window.addEventListener("blur", () => {
-    if (started && !submitted) recordViolation("Window Focus Lost");
+    if (document.hidden) triggerPrevention("Tab/App Switch or Minimize");
 });
 
 document.addEventListener("keydown", (e) => {
-    if (!started || submitted) return;
+    if (!started || submitted || prevented) return;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
     const isInput = tag === "input" || tag === "textarea";
     if ((e.key === "Backspace" && !isInput) || (e.altKey && e.key === "ArrowLeft")) {
         e.preventDefault();
-        recordViolation("Backspace/Back Key Blocked");
+        triggerPrevention("Backspace/Back Key");
     }
 });
+
 window.addEventListener("popstate", () => {
-    if (!started || submitted) return;
+    if (!started || submitted || prevented) return;
     history.pushState({ exam: true }, "", location.href);
-    recordViolation("Browser Back Navigation");
+    triggerPrevention("Browser Back Navigation");
 });
 
 window.addEventListener("resize", () => {
-    if (!started || submitted || !resizeBaselineReady) return;
+    if (!started || submitted || prevented || !resizeBaselineReady) return;
     const dw = Math.abs(window.innerWidth - initialViewportWidth);
     const dh = Math.abs(window.innerHeight - initialViewportHeight);
     if (dw > 140 || dh > 180) {
-        recordViolation("Split-Screen / Window Resize", `${window.innerWidth}x${window.innerHeight}`);
+        triggerPrevention("Split-Screen / Window Resize", `${window.innerWidth}x${window.innerHeight}`);
     }
 });
 
 ["copy", "cut", "contextmenu"].forEach(ev => {
     document.addEventListener(ev, (e) => {
-        if (!started || submitted) return;
+        if (!started || submitted || prevented) return;
         e.preventDefault();
-        recordViolation(`Copy/Context Blocked (${ev})`);
+        triggerPrevention(`Copy Attempt (${ev})`);
     });
 });
 
 async function submitExam() {
-    if (submitted) return;
+    if (submitted || prevented) return;
     if (!confirm("তুমি কি নিশ্চিত যে পরীক্ষা জমা দিতে চাও?")) return;
 
     flushQuestionTime();
@@ -452,6 +547,11 @@ async function submitExam() {
         });
         const data = await response.json();
         if (!response.ok) {
+            if (data.prevented) {
+                prevented = true;
+                show("prevented");
+                return;
+            }
             submitted = false;
             button.disabled = false;
             button.textContent = "FINAL SUBMISSION";
@@ -488,135 +588,122 @@ def start():
     if len(name) < 2 or len(name) > 60:
         return jsonify({"error": "Invalid name"}), 400
 
-    if session.get("exam_started"):
+    norm = normalize_name(name)
+
+    with DATA_LOCK:
+        store = load_store()
+        if norm in store["blocked_names"] or session.get("exam_prevented"):
+            return jsonify({"error": "Exam prevented", "prevented": True}), 403
+
+    if session.get("exam_started") or session.get("submitted"):
         return jsonify({"error": "Exam already started"}), 403
 
     session["exam_started"] = True
     session["name"] = name
+    session["norm_name"] = norm
     session["start_time"] = time.time()
-    session["warnings"] = 0
-    session["violation_log"] = {}
     session["submitted"] = False
+    session["exam_prevented"] = False
 
     public_questions = [{"q": q["q"], "o": q["o"]} for q in QUESTIONS]
     return jsonify({"questions": public_questions})
 
 
-@app.route("/violation", methods=["POST"])
-def violation():
+@app.route("/prevent", methods=["POST"])
+def prevent():
     if not session.get("exam_started"):
         return jsonify({"error": "Not started"}), 403
-    if session.get("submitted"):
-        return jsonify({"error": "Already submitted"}), 403
 
     data = request.get_json(silent=True) or {}
-    v_type = str(data.get("type", "Unknown"))[:80]
-    q_num = data.get("question", "?")
-
-    vlog = session.get("violation_log", {})
-    vlog[v_type] = vlog.get(v_type, 0) + 1
-    session["violation_log"] = vlog
-
-    total_w = session.get("warnings", 0) + 1
-    session["warnings"] = total_w
-
+    reason = str(data.get("type", "Violation"))[:80]
     name = session.get("name", "Unknown")
-    send_telegram(
-        f"⚠️ QP 2.0 | VIOLATION ALERT\n"
-        f"👤 Candidate: {name}\n"
-        f"❓ Question: {q_num}/{len(QUESTIONS)}\n"
-        f"🚫 Type: {v_type}\n"
-        f"🔢 Total Warnings: {total_w}"
-    )
+    norm = session.get("norm_name") or normalize_name(name)
+    elapsed = time.time() - session.get("start_time", time.time())
 
-    return jsonify({"status": "recorded", "warnings": total_w})
+    session["exam_prevented"] = True
+    session["submitted"] = True
+
+    with DATA_LOCK:
+        store = load_store()
+        if norm not in store["blocked_names"]:
+            store["blocked_names"].append(norm)
+
+        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
+        entry = {
+            "name": name,
+            "norm_name": norm,
+            "cheat": True,
+            "marks": f"PREVENTED ({reason})",
+            "time": format_duration(elapsed),
+        }
+        if existing:
+            existing.update(entry)
+        else:
+            store["records"].append(entry)
+        save_store(store)
+
+    return jsonify({"status": "prevented"})
 
 
 @app.route("/submit", methods=["POST"])
 def submit():
     if not session.get("exam_started"):
         return jsonify({"error": "Exam not started"}), 403
+    if session.get("exam_prevented"):
+        return jsonify({"error": "Exam prevented", "prevented": True}), 403
     if session.get("submitted"):
         return jsonify({"error": "Already submitted"}), 403
 
     data = request.get_json(silent=True) or {}
     answers = data.get("answers", {})
-    durations = data.get("durations", {})
-
     if not isinstance(answers, dict):
         return jsonify({"error": "Invalid answers"}), 400
 
     elapsed = time.time() - session.get("start_time", time.time())
-    if elapsed < 0:
-        return jsonify({"error": "Invalid exam time"}), 400
-    if elapsed > (len(QUESTIONS) * QUESTION_TIME + 300):
+    if elapsed < 0 or elapsed > (len(QUESTIONS) * QUESTION_TIME + 300):
         return jsonify({"error": "Exam submission time exceeded"}), 403
 
     correct = 0
-    wrong = 0
-    unanswered = 0
-
     for i, question in enumerate(QUESTIONS):
         selected = answers.get(str(i))
         if selected is None:
-            unanswered += 1
             continue
         try:
-            selected = int(selected)
+            if int(selected) == question["a"]:
+                correct += 1
         except (ValueError, TypeError):
-            wrong += 1
             continue
-        if selected == question["a"]:
-            correct += 1
-        else:
-            wrong += 1
 
-    total = len(QUESTIONS)
     name = session.get("name", "Unknown")
-    warning_total = session.get("warnings", 0)
-    vlog = session.get("violation_log", {})
+    norm = session.get("norm_name") or normalize_name(name)
+    total = len(QUESTIONS)
 
-    breakdown = ", ".join(f"{k}: {v}" for k, v in vlog.items()) if vlog else "None"
-    avg_q = (elapsed / total) if total else 0
+    with DATA_LOCK:
+        store = load_store()
+        if norm not in store["blocked_names"]:
+            store["blocked_names"].append(norm)
 
-    per_q_summary = ""
-    if isinstance(durations, dict) and durations:
-        parts = []
-        for i in range(total):
-            sec = durations.get(str(i), durations.get(i))
-            if isinstance(sec, (int, float)):
-                parts.append(f"Q{i+1}:{round(sec,1)}s")
-        if parts:
-            per_q_summary = "\n🕒 Per-Q: " + " ".join(parts)
-
-    report = (
-        "🏆 QP 2.0 | EXAM REPORT\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        f"👤 Candidate: {name}\n"
-        f"📚 Subject: Physical Science\n"
-        f"📝 Score: {correct}/{total}\n"
-        f"✅ Correct: {correct}\n"
-        f"❌ Wrong: {wrong}\n"
-        f"⚪ Unanswered: {unanswered}\n"
-        f"⏱ Total Time: {format_duration(elapsed)} (avg {avg_q:.1f}s/q)\n"
-        f"⚠️ Warnings: {warning_total} ({breakdown})"
-        f"{per_q_summary}\n"
-        "━━━━━━━━━━━━━━━━━━\n"
-        "QUESTION PRACTICE GROUP 2.0"
-    )
+        entry = {
+            "name": name,
+            "norm_name": norm,
+            "cheat": False,
+            "marks": f"{correct}/{total}",
+            "time": format_duration(elapsed),
+        }
+        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
+        if existing:
+            existing.update(entry)
+        else:
+            store["records"].append(entry)
+        save_store(store)
 
     session["submitted"] = True
-    telegram_ok = send_telegram(report)
-
-    print("\n" + report + "\n")
-    print("Telegram sent:", telegram_ok)
-
     return jsonify({"status": "success"})
 
 
 if __name__ == "__main__":
-    print("=" * 40)
-    print("QP 2.0 PHYSICS EXAM SERVER")
-    print("Open: http://127.0.0.1:5000")
-    print("=" * 40)
-    app.run(host="0.0.0.0", port=5000, debug=False)
+    poller = threading.Thread(target=poll_telegram_commands, daemon=True)
+    poller.start()
+
+    port = int(os.environ.get("PORT", 5000))
+    app.run(host="0.0.0.0", port=port, debug=False)
