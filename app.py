@@ -17,7 +17,7 @@ BOT_TOKEN = os.environ.get(
     "BOT_TOKEN", "9298164722:AAHKslhYkg-8LfKLTd8oaQrmMGve6iS6LBk"
 )
 ADMIN_CHAT_ID = os.environ.get(
-    "ADMIN_CHAT_ID", "-1001004442113667"
+    "ADMIN_CHAT_ID", "-1004442113667"
 )
 
 EXAM_TITLE = "QP 2.0 | ONE TIME EXAM"
