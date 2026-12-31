@@ -1,4 +1,4 @@
-from flask import Flask, request, session, jsonify, render_template_string
+from flask import Flask, request, jsonify, render_template_string
 import requests
 import threading
 import time
@@ -100,8 +100,11 @@ QUESTIONS = [
 ]
 
 # ==================================
-# STORAGE & TELEGRAM HELPERS
+# IN-MEMORY ATTEMPT TRACKER (FIRST-ATTEMPT LOCK)
 # ==================================
+
+ACTIVE_SESSIONS = {}  # token -> {"name", "norm_name", "start_time", "finalized"}
+
 
 def normalize_name(name: str) -> str:
     return re.sub(r"\s+", " ", name.strip().lower())
@@ -196,31 +199,34 @@ def build_results_list() -> str:
         key=lambda r: (-parse_score_num(r), str(r.get("time", ""))),
     )
     flagged = [r for r in records if r.get("cheat")]
+    reattempts = sum(1 for r in records if int(r.get("attempts", 1)) > 1)
 
     lines = [
         "🏆 <b>QP GC ACADEMIC CHAMPIONSHIP</b>",
-        f"Total: {len(records)} | Clean: {len(clean)} | Prevented: {len(flagged)}",
+        f"Total: {len(records)} | Clean: {len(clean)} | Prevented: {len(flagged)} | Re-attempts: {reattempts}",
         "<pre>",
-        f"{'#':<2} {'NAME':<11} {'CHEAT':<6} {'MARKS':<6} {'TIME'}",
-        "-" * 38,
+        f"{'#':<2} {'NAME':<10} {'ATT':<3} {'CHEAT':<5} {'MARKS':<5} {'TIME'}",
+        "-" * 41,
     ]
 
     for idx, r in enumerate(clean, start=1):
-        name = esc_html(str(r.get("name", "Unknown"))[:11])
-        marks = esc_html(str(r.get("marks", "-"))[:6])
+        name = esc_html(str(r.get("name", "Unknown"))[:10])
+        att = int(r.get("attempts", 1))
+        marks = esc_html(str(r.get("marks", "-"))[:5])
         t_str = esc_html(str(r.get("time", "-"))[:8])
-        lines.append(f"{idx:<2} {name:<11} {'NO ❌':<6} {marks:<6} {t_str}")
+        lines.append(f"{idx:<2} {name:<10} {att:<3} {'NO':<5} {marks:<5} {t_str}")
 
     lines.append("</pre>")
 
     if flagged:
-        lines.append("🚫 <b>PREVENTED CANDIDATES</b>")
+        lines.append("🚫 <b>PREVENTED CANDIDATES (FIRST ATTEMPT LOCKED)</b>")
         lines.append("<pre>")
         for r in flagged:
-            name = esc_html(str(r.get("name", "Unknown"))[:11])
+            name = esc_html(str(r.get("name", "Unknown"))[:10])
+            att = int(r.get("attempts", 1))
             t_str = esc_html(str(r.get("time", "-"))[:8])
             reason = esc_html(short_reason(r.get("marks", "")))
-            lines.append(f"• {name:<11} YES ✅ {t_str}{reason}")
+            lines.append(f"• {name:<10} A{att} YES {t_str}{reason}")
         lines.append("</pre>")
 
     return "\n".join(lines)
@@ -258,14 +264,15 @@ def poll_telegram_commands():
                 elif cmd == "/reset_results":
                     with DATA_LOCK:
                         save_store({"blocked_names": [], "records": []})
-                    send_telegram_to(chat_id, "🧹 Results list and blocked names have been reset.", parse_mode="")
+                        ACTIVE_SESSIONS.clear()
+                    send_telegram_to(chat_id, "🧹 Results list and attempt locks have been reset.", parse_mode="")
         except Exception as e:
             print("Polling error:", e)
             time.sleep(5)
 
 
 # ==================================
-# EXAM WEBSITE (CBT WHITE + SMART ANTI-CHEAT)
+# EXAM WEBSITE (CBT WHITE + SMART ANTI-CHEAT + ANIMATED SUBMIT)
 # ==================================
 
 HTML = r"""
@@ -312,6 +319,11 @@ body {
     border-radius: 14px;
     padding: 26px;
     box-shadow: 0 8px 28px rgba(15,23,42,0.05);
+    animation: cardIn 0.28s ease;
+}
+@keyframes cardIn {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
 }
 .hidden { display: none !important; }
 h2 { font-size: 20px; font-weight: 800; color: #0f172a; margin-bottom: 10px; }
@@ -325,10 +337,11 @@ input:focus { border-color: #1d4ed8; }
 button {
     border: none; border-radius: 10px; padding: 13px 18px; font-size: 14px; font-weight: 800;
     letter-spacing: 0.4px; cursor: pointer; background: #0f172a; color: #ffffff;
-    transition: background 0.15s ease;
+    transition: background 0.15s ease, transform 0.12s ease;
 }
 button:hover:not(:disabled) { background: #1d4ed8; }
-button:disabled { opacity: 0.45; cursor: not-allowed; }
+button:active:not(:disabled) { transform: scale(0.98); }
+button:disabled { opacity: 0.55; cursor: not-allowed; }
 .btn-primary { width: 100%; margin-top: 12px; }
 .btn-ghost { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; }
 .btn-ghost:hover:not(:disabled) { background: #f1f5f9; }
@@ -379,6 +392,50 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
     border: 1.5px solid #dc2626; background: #fef2f2; color: #7f1d1d;
     padding: 20px; border-radius: 12px; margin-top: 16px; text-align: center; font-weight: 700;
 }
+
+/* Animated CBT Submission Screen */
+.success-wrap { text-align: center; padding: 14px 6px 6px; }
+.check-ring {
+    width: 92px; height: 92px; margin: 0 auto 18px; border-radius: 999px;
+    background: #ecfdf5; border: 2px solid #10b981;
+    display: flex; align-items: center; justify-content: center;
+    position: relative; animation: popRing 0.42s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.check-ring::after {
+    content: ""; position: absolute; inset: -8px; border-radius: 999px;
+    border: 2px solid rgba(16, 185, 129, 0.32);
+    animation: pulseRing 1.5s ease-out infinite;
+}
+@keyframes popRing {
+    0% { transform: scale(0.45); opacity: 0; }
+    70% { transform: scale(1.08); opacity: 1; }
+    100% { transform: scale(1); opacity: 1; }
+}
+@keyframes pulseRing {
+    0% { transform: scale(0.95); opacity: 0.7; }
+    100% { transform: scale(1.22); opacity: 0; }
+}
+.check-svg { width: 48px; height: 48px; }
+.check-path {
+    stroke: #059669; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round;
+    fill: none; stroke-dasharray: 64; stroke-dashoffset: 64;
+    animation: drawCheck 0.45s ease 0.16s forwards;
+}
+@keyframes drawCheck {
+    to { stroke-dashoffset: 0; }
+}
+.receipt-box {
+    margin: 18px auto 0; max-width: 440px;
+    background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px;
+    padding: 14px 18px; text-align: left; font-size: 13px; color: #1e293b;
+}
+.receipt-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed #e2e8f0; }
+.receipt-row:last-child { border-bottom: none; }
+.spinner-dot {
+    display: inline-block; width: 10px; height: 10px; border-radius: 999px;
+    background: #ffffff; margin-right: 8px; animation: blinkDot 0.8s infinite alternate;
+}
+@keyframes blinkDot { from { opacity: 0.3; } to { opacity: 1; } }
 </style>
 </head>
 <body>
@@ -388,12 +445,12 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
             <div class="brand-title">QP GC ACADEMIC CHAMPIONSHIP</div>
             <div class="brand-sub">Computer-Based Test • 50 Questions • 60:00 Total</div>
         </div>
-        <div class="badge">CBT MODE • SMART LOCK</div>
+        <div class="badge">CBT MODE • FIRST-ATTEMPT LOCK</div>
     </div>
 
     <div class="card" id="welcome">
         <h2>Candidate Registration</h2>
-        <p>Enter your full name to begin the examination. Total duration is <strong>1 hour (60:00)</strong> with free time allocation across questions.</p>
+        <p>Enter your full name to begin the examination. Total duration is <strong>1 hour (60:00)</strong> with free time allocation. Re-attempts are logged, but only your <strong>first attempt</strong> counts.</p>
         <input id="candidateName" type="text" maxlength="60" placeholder="Enter your full name">
         <button class="btn-primary" onclick="registerCandidate()">CONTINUE TO INSTRUCTIONS →</button>
         <div class="note">No score or answer key is shown after submission.</div>
@@ -404,10 +461,10 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
         <div class="terms-box">
             <p>
                 <strong>SMART ANTI-CHEAT LOCK:</strong><br>
-                Tab switching, minimizing, split-screen resizing, Backspace/Back navigation, or copy shortcuts will lock your exam with <strong>"Your exam has been prevented."</strong> Accidental touches or long-pressing questions will not trigger a lock.
+                Tab switching, minimizing, split-screen resizing, Backspace/Back navigation, or copy shortcuts will lock that attempt with <strong>"Your exam has been prevented."</strong> Accidental touches or long-pressing questions will not trigger a lock.
             </p>
         </div>
-        <p>I confirm that I am taking this one-time examination independently.</p>
+        <p>I confirm that I am taking this examination independently.</p>
         <button class="btn-primary" onclick="startExam()">I AGREE &amp; START EXAM</button>
     </div>
 
@@ -415,7 +472,7 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
         <div class="exam-header">
             <div>
                 <div style="font-size:15px;font-weight:800" id="candidateLabel"></div>
-                <div style="font-size:12px;color:#64748b">One-Time Attempt • Free Per-Question Time</div>
+                <div style="font-size:12px;color:#64748b">First Attempt Counted • Free Per-Question Time</div>
             </div>
             <div class="timer" id="timer">60:00</div>
         </div>
@@ -436,20 +493,33 @@ button:disabled { opacity: 0.45; cursor: not-allowed; }
 
     <div class="card hidden" id="finish">
         <h2>Review &amp; Final Submission</h2>
-        <p style="margin-top:8px">You have reached the submission stage. Click below to record your responses permanently.</p>
+        <p style="margin-top:8px">You have reached the submission stage. Click below to record your responses.</p>
         <button class="btn-primary" onclick="submitExam()" id="submitBtn">FINAL SUBMISSION</button>
         <div class="note">Do not close or navigate away until confirmation appears.</div>
     </div>
 
     <div class="card hidden" id="result">
-        <h2>Submission Confirmed</h2>
-        <p style="margin-top:10px">Your responses have been recorded securely. Official standings will be published by the organizers.</p>
+        <div class="success-wrap">
+            <div class="check-ring">
+                <svg class="check-svg" viewBox="0 0 52 52">
+                    <path class="check-path" d="M14 27 L23 36 L39 17" />
+                </svg>
+            </div>
+            <h2>Submission Confirmed</h2>
+            <p id="resultSummary">Your responses have been recorded securely. Official standings will be published by the organizers.</p>
+            <div class="receipt-box">
+                <div class="receipt-row"><span>Candidate</span><strong id="recName">-</strong></div>
+                <div class="receipt-row"><span>Questions Answered</span><strong id="recAnswered">0 / 50</strong></div>
+                <div class="receipt-row"><span>Record Policy</span><strong id="recPolicy">First Attempt Counted</strong></div>
+            </div>
+            <button class="btn-ghost btn-primary" onclick="replayPopSound()">REPLAY CONFIRMATION SOUND</button>
+        </div>
     </div>
 
     <div class="card hidden" id="prevented">
         <h2 style="color:#b91c1c">Your exam has been prevented.</h2>
         <div class="prevented-box" id="preventReason">
-            Exam locked due to a proctoring violation. Re-entry with this name is blocked.
+            Attempt locked due to a proctoring violation.
         </div>
     </div>
 </div>
@@ -463,18 +533,55 @@ let current = 0;
 let remaining = TOTAL_EXAM_SECONDS;
 let timerInterval = null;
 let candidate = "";
+let attemptToken = "";
 let started = false;
 let submitted = false;
 let prevented = false;
 let questionStartedAt = 0;
 
-// Smart anti-cheat baselines & grace timers
 let baselineWidth = window.innerWidth;
 let baselineHeight = window.innerHeight;
 let resizeTimer = null;
 let visibilityTimer = null;
 let examStartedAtMs = 0;
 let allowPopstateGuard = false;
+
+function playPopPopSound() {
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const now = ctx.currentTime;
+
+        const tones = [
+            { start: now, freqStart: 390, freqEnd: 680, dur: 0.11, gain: 0.18 },
+            { start: now + 0.12, freqStart: 580, freqEnd: 980, dur: 0.16, gain: 0.22 }
+        ];
+
+        tones.forEach(t => {
+            const osc = ctx.createOscillator();
+            const g = ctx.createGain();
+            osc.type = "sine";
+            osc.frequency.setValueAtTime(t.freqStart, t.start);
+            osc.frequency.exponentialRampToValueAtTime(t.freqEnd, t.start + t.dur);
+
+            g.gain.setValueAtTime(0.001, t.start);
+            g.gain.exponentialRampToValueAtTime(t.gain, t.start + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.001, t.start + t.dur);
+
+            osc.connect(g);
+            g.connect(ctx.destination);
+            osc.start(t.start);
+            osc.stop(t.start + t.dur + 0.02);
+        });
+
+        setTimeout(() => { ctx.close().catch(() => {}); }, 600);
+    } catch (e) {}
+}
+
+function replayPopSound() {
+    playPopPopSound();
+}
 
 function formatClock(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -511,18 +618,18 @@ async function registerCandidate() {
         });
         const data = await response.json();
         if (!response.ok) {
-            if (data.prevented) {
-                prevented = true;
-                document.getElementById("preventReason").textContent =
-                    "Your exam has been prevented. Re-entry with this name is blocked.";
-                show("prevented");
-                return;
-            }
             alert(data.error || "Unable to start exam.");
             return;
         }
         candidate = name;
+        attemptToken = data.token;
         questions = data.questions;
+        answers = {};
+        questionDurations = {};
+        current = 0;
+        submitted = false;
+        prevented = false;
+        started = false;
         show("warning");
     } catch (e) {
         alert("Server connection error.");
@@ -564,6 +671,7 @@ function startExam() {
 
     const t = document.getElementById("timer");
     t.textContent = formatClock(remaining);
+    clearInterval(timerInterval);
     timerInterval = setInterval(() => {
         remaining--;
         t.textContent = formatClock(remaining);
@@ -652,6 +760,7 @@ async function triggerPrevention(type, detail = "") {
             headers: { "Content-Type": "application/json" },
             keepalive: true,
             body: JSON.stringify({
+                token: attemptToken,
                 type,
                 detail,
                 question: current + 1,
@@ -661,7 +770,6 @@ async function triggerPrevention(type, detail = "") {
     } catch (e) {}
 }
 
-// Smart tab/app switch with grace period
 document.addEventListener("visibilitychange", () => {
     if (!started || submitted || prevented) return;
     if (document.hidden) {
@@ -676,12 +784,10 @@ document.addEventListener("visibilitychange", () => {
     }
 });
 
-// Block accidental context menu / long-press WITHOUT locking the exam
 document.addEventListener("contextmenu", (e) => {
     if (started && !submitted && !prevented) e.preventDefault();
 });
 
-// Only genuine copy/cut shortcuts or events trigger lock
 ["copy", "cut"].forEach(ev => {
     document.addEventListener(ev, (e) => {
         if (!started || submitted || prevented) return;
@@ -713,7 +819,6 @@ window.addEventListener("popstate", () => {
     triggerPrevention("Browser Back Navigation");
 });
 
-// Debounced split-screen check (ignores mobile address bar & keyboard)
 window.addEventListener("resize", () => {
     if (!started || submitted || prevented) return;
     clearTimeout(resizeTimer);
@@ -740,28 +845,38 @@ async function submitExam(autoSubmit = false) {
 
     const button = document.getElementById("submitBtn");
     button.disabled = true;
-    button.textContent = "SUBMITTING...";
+    button.innerHTML = '<span class="spinner-dot"></span>SUBMITTING RESPONSES...';
 
     try {
         const response = await fetch("/submit", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ answers, durations: questionDurations })
+            body: JSON.stringify({
+                token: attemptToken,
+                answers,
+                durations: questionDurations
+            })
         });
         const data = await response.json();
         if (!response.ok) {
-            if (data.prevented) {
-                prevented = true;
-                show("prevented");
-                return;
-            }
             submitted = false;
             button.disabled = false;
             button.textContent = "FINAL SUBMISSION";
             alert(data.error || "Submission failed.");
             return;
         }
+
+        document.getElementById("recName").textContent = candidate || "Candidate";
+        document.getElementById("recAnswered").textContent = `${Object.keys(answers).length} / ${questions.length}`;
+        document.getElementById("recPolicy").textContent = data.already_recorded
+            ? "First Attempt Kept (Re-attempt Logged)"
+            : "First Attempt Recorded";
+        document.getElementById("resultSummary").textContent = data.already_recorded
+            ? "This attempt was logged, while your first recorded attempt remains locked on the leaderboard."
+            : "Your responses have been recorded securely. Official standings will be published by the organizers.";
+
         show("result");
+        playPopPopSound();
     } catch (e) {
         submitted = false;
         button.disabled = false;
@@ -775,12 +890,21 @@ async function submitExam(autoSubmit = false) {
 """
 
 # ==================================
-# SERVER ROUTES
+# SERVER ROUTES (NO SESSION COOKIE LOCK)
 # ==================================
 
 @app.route("/")
 def home():
-    return render_template_string(HTML)
+    resp = make_response_html()
+    return resp
+
+
+def make_response_html():
+    from flask import make_response
+    resp = make_response(render_template_string(HTML))
+    # Clear any old session cookie so browser lock never blocks re-entry
+    resp.delete_cookie(app.session_cookie_name)
+    return resp
 
 
 @app.route("/start", methods=["POST"])
@@ -792,116 +916,117 @@ def start():
         return jsonify({"error": "Invalid name"}), 400
 
     norm = normalize_name(name)
+    token = f"{int(time.time() * 1000)}-{os.urandom(6).hex()}"
 
     with DATA_LOCK:
-        store = load_store()
-        if norm in store["blocked_names"] or session.get("exam_prevented"):
-            return jsonify({"error": "Exam prevented", "prevented": True}), 403
-
-    if session.get("exam_started") or session.get("submitted"):
-        return jsonify({"error": "Exam already started"}), 403
-
-    session["exam_started"] = True
-    session["name"] = name
-    session["norm_name"] = norm
-    session["start_time"] = time.time()
-    session["submitted"] = False
-    session["exam_prevented"] = False
+        ACTIVE_SESSIONS[token] = {
+            "name": name,
+            "norm_name": norm,
+            "start_time": time.time(),
+            "finalized": False,
+        }
 
     public_questions = [{"q": q["q"], "o": q["o"]} for q in QUESTIONS]
-    return jsonify({"questions": public_questions})
+    return jsonify({"token": token, "questions": public_questions})
 
 
 @app.route("/prevent", methods=["POST"])
 def prevent():
-    if not session.get("exam_started"):
-        return jsonify({"error": "Not started"}), 403
-
     data = request.get_json(silent=True) or {}
+    token = str(data.get("token", ""))
     reason = str(data.get("type", "Violation"))[:80]
-    name = session.get("name", "Unknown")
-    norm = session.get("norm_name") or normalize_name(name)
-    elapsed = time.time() - session.get("start_time", time.time())
-
-    session["exam_prevented"] = True
-    session["submitted"] = True
 
     with DATA_LOCK:
+        sess = ACTIVE_SESSIONS.get(token)
+        if not sess:
+            return jsonify({"error": "Invalid session"}), 403
+        if sess.get("finalized"):
+            return jsonify({"status": "already_recorded", "already_recorded": True})
+
+        sess["finalized"] = True
+        name = sess["name"]
+        norm = sess["norm_name"]
+        elapsed = time.time() - sess["start_time"]
+
         store = load_store()
+        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
+
+        if existing:
+            # Keep the first attempt result untouched; only increment attempt counter
+            existing["attempts"] = int(existing.get("attempts", 1)) + 1
+            save_store(store)
+            return jsonify({"status": "already_recorded", "already_recorded": True})
+
         if norm not in store["blocked_names"]:
             store["blocked_names"].append(norm)
 
-        entry = {
+        store["records"].append({
             "name": name,
             "norm_name": norm,
             "cheat": True,
+            "attempts": 1,
             "marks": f"PREVENTED ({reason})",
             "time": format_duration(elapsed),
-        }
-        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
-        if existing:
-            existing.update(entry)
-        else:
-            store["records"].append(entry)
+        })
         save_store(store)
 
-    return jsonify({"status": "prevented"})
+    return jsonify({"status": "prevented", "already_recorded": False})
 
 
 @app.route("/submit", methods=["POST"])
 def submit():
-    if not session.get("exam_started"):
-        return jsonify({"error": "Exam not started"}), 403
-    if session.get("exam_prevented"):
-        return jsonify({"error": "Exam prevented", "prevented": True}), 403
-    if session.get("submitted"):
-        return jsonify({"error": "Already submitted"}), 403
-
     data = request.get_json(silent=True) or {}
+    token = str(data.get("token", ""))
     answers = data.get("answers", {})
     if not isinstance(answers, dict):
         return jsonify({"error": "Invalid answers"}), 400
 
-    elapsed = time.time() - session.get("start_time", time.time())
-    if elapsed < 0 or elapsed > (EXAM_DURATION_SECONDS + 30):
-        return jsonify({"error": "Exam submission time exceeded"}), 403
-
-    correct = 0
-    for i, question in enumerate(QUESTIONS):
-        selected = answers.get(str(i))
-        if selected is None:
-            continue
-        try:
-            if int(selected) == question["a"]:
-                correct += 1
-        except (ValueError, TypeError):
-            continue
-
-    name = session.get("name", "Unknown")
-    norm = session.get("norm_name") or normalize_name(name)
-    total = len(QUESTIONS)
-
     with DATA_LOCK:
-        store = load_store()
-        if norm not in store["blocked_names"]:
-            store["blocked_names"].append(norm)
+        sess = ACTIVE_SESSIONS.get(token)
+        if not sess:
+            return jsonify({"error": "Exam not started"}), 403
+        if sess.get("finalized"):
+            return jsonify({"status": "already_recorded", "already_recorded": True})
 
-        entry = {
+        sess["finalized"] = True
+        name = sess["name"]
+        norm = sess["norm_name"]
+        elapsed = time.time() - sess["start_time"]
+
+        if elapsed < 0 or elapsed > (EXAM_DURATION_SECONDS + 30):
+            return jsonify({"error": "Exam submission time exceeded"}), 403
+
+        correct = 0
+        for i, question in enumerate(QUESTIONS):
+            selected = answers.get(str(i))
+            if selected is None:
+                continue
+            try:
+                if int(selected) == question["a"]:
+                    correct += 1
+            except (ValueError, TypeError):
+                continue
+
+        store = load_store()
+        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
+
+        if existing:
+            # First attempt is always locked as the counted result
+            existing["attempts"] = int(existing.get("attempts", 1)) + 1
+            save_store(store)
+            return jsonify({"status": "success", "already_recorded": True})
+
+        store["records"].append({
             "name": name,
             "norm_name": norm,
             "cheat": False,
-            "marks": f"{correct}/{total}",
+            "attempts": 1,
+            "marks": f"{correct}/{len(QUESTIONS)}",
             "time": format_duration(elapsed),
-        }
-        existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
-        if existing:
-            existing.update(entry)
-        else:
-            store["records"].append(entry)
+        })
         save_store(store)
 
-    session["submitted"] = True
-    return jsonify({"status": "success"})
+    return jsonify({"status": "success", "already_recorded": False})
 
 
 if __name__ == "__main__":
