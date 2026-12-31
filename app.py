@@ -172,6 +172,7 @@ def short_reason(marks_str: str) -> str:
         "Browser Back Navigation": "Back Nav",
         "Backspace/Back Key": "Backspace",
         "Split-Screen / Window Resize": "Split Screen",
+        "Copy Shortcut": "Copy Shortcut",
     }
     return f" ({mapping.get(reason, reason[:14])})"
 
@@ -264,7 +265,7 @@ def poll_telegram_commands():
 
 
 # ==================================
-# EXAM WEBSITE
+# EXAM WEBSITE (CBT WHITE + SMART ANTI-CHEAT)
 # ==================================
 
 HTML = r"""
@@ -273,160 +274,184 @@ HTML = r"""
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>QP GC ACADEMIC CHAMPIONSHIP</title>
+<title>QP GC ACADEMIC CHAMPIONSHIP • CBT</title>
 <style>
 * { box-sizing: border-box; margin: 0; padding: 0; }
 body {
-    font-family: Arial, sans-serif;
-    background:
-        radial-gradient(circle at top left,#29205d,transparent 45%),
-        radial-gradient(circle at bottom right,#082d60,transparent 45%),
-        #080b18;
-    color: white;
+    font-family: "Inter", "Segoe UI", Arial, sans-serif;
+    color: #0f172a;
     min-height: 100vh;
-    padding: 18px;
+    background-color: #f6f7fa;
+    background-image:
+        url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='420' height='260' viewBox='0 0 420 260'%3E%3Cg fill='none' stroke='%230f172a' stroke-opacity='0.045' stroke-width='1'%3E%3Cpath d='M0 210 Q 55 95, 110 155 T 220 120 T 330 175 T 420 90'/%3E%3Cpath d='M25 40 L25 235 M25 235 L395 235'/%3E%3Ccircle cx='355' cy='62' r='28'/%3E%3C/g%3E%3Cg fill='%230f172a' fill-opacity='0.05' font-family='Georgia, serif' font-size='14'%3E%3Ctext x='42' y='72'%3E%E2%88%87%C3%97E = -%E2%88%82B/%E2%88%82t%3C/text%3E%3Ctext x='235' y='52'%3Ey = sin(kx-%CF%89t)%3C/text%3E%3Ctext x='255' y='215'%3E%E2%88%AB f(x) dx%3C/text%3E%3C/g%3E%3C/svg%3E"),
+        linear-gradient(to right, rgba(15,23,42,0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(15,23,42,0.035) 1px, transparent 1px);
+    background-size: 420px 260px, 28px 28px, 28px 28px;
+    padding: 20px 14px;
 }
-.container { width: 100%; max-width: 560px; margin: 28px auto; }
+.shell { width: 100%; max-width: 820px; margin: 18px auto; }
+.topbar {
+    background: #ffffff;
+    border: 1px solid #d8dee9;
+    border-radius: 14px;
+    padding: 16px 22px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+    box-shadow: 0 2px 10px rgba(15,23,42,0.04);
+}
+.brand-title { font-size: 22px; font-weight: 900; letter-spacing: 0.6px; color: #0f172a; text-transform: uppercase; }
+.brand-sub { font-size: 11px; font-weight: 700; letter-spacing: 1.2px; color: #475569; text-transform: uppercase; margin-top: 3px; }
+.badge { font-size: 11px; font-weight: 700; padding: 6px 10px; border-radius: 8px; border: 1px solid #cbd5e1; background: #f8fafc; color: #1e293b; letter-spacing: 0.5px; }
 .card {
-    background: rgba(255,255,255,0.07);
-    border: 1px solid rgba(255,255,255,0.13);
-    border-radius: 22px;
+    background: rgba(255,255,255,0.97);
+    border: 1px solid #d8dee9;
+    border-radius: 14px;
     padding: 26px;
-    box-shadow: 0 15px 50px rgba(0,0,0,0.35);
-    backdrop-filter: blur(18px);
-}
-.championship-banner {
-    text-align: center;
-    font-size: 24px;
-    font-weight: 900;
-    color: #c4b0ff;
-    letter-spacing: 1.5px;
-    line-height: 1.25;
-    text-transform: uppercase;
-}
-.subtitle { text-align: center; color: #b6b9d0; margin: 10px 0 22px; font-size: 12px; letter-spacing: 0.8px; }
-h2 { margin-bottom: 14px; font-size: 20px; }
-p { line-height: 1.65; color: #d3d5e5; }
-input {
-    width: 100%; padding: 15px; margin: 16px 0; border-radius: 12px;
-    background: #171b32; border: 1px solid #49436f; color: white; font-size: 16px; outline: none;
-}
-button {
-    border: none; width: 100%; padding: 15px; border-radius: 12px;
-    background: linear-gradient(120deg,#7045ff,#2589ff); color: white;
-    font-size: 15px; font-weight: bold; cursor: pointer; margin-top: 12px;
-}
-button:disabled { opacity: .5; }
-.warning {
-    border: 1px solid #ff6464; background: rgba(255,65,65,.10);
-    padding: 16px; border-radius: 13px; margin: 18px 0; animation: pulse 1.7s infinite;
-}
-@keyframes pulse {
-    0%,100% { box-shadow: 0 0 0 rgba(255,50,50,0); }
-    50% { box-shadow: 0 0 20px rgba(255,50,50,.25); }
+    box-shadow: 0 8px 28px rgba(15,23,42,0.05);
 }
 .hidden { display: none !important; }
-.topline { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 18px; }
-.timer { background: #29204c; color: #bda8ff; padding: 10px 15px; border-radius: 10px; font-weight: bold; font-size: 18px; white-space: nowrap; }
-.progress { height: 6px; background: #292d43; border-radius: 10px; margin-bottom: 22px; overflow: hidden; }
-.progress-bar { height: 100%; background: linear-gradient(90deg,#804bff,#20a7ff); width: 0%; transition: .3s; }
+h2 { font-size: 20px; font-weight: 800; color: #0f172a; margin-bottom: 10px; }
+p { font-size: 14px; line-height: 1.65; color: #334155; }
+input {
+    width: 100%; padding: 14px 16px; margin: 16px 0 8px; border-radius: 10px;
+    border: 1.5px solid #cbd5e1; background: #ffffff; color: #0f172a;
+    font-size: 15px; font-weight: 600; outline: none;
+}
+input:focus { border-color: #1d4ed8; }
+button {
+    border: none; border-radius: 10px; padding: 13px 18px; font-size: 14px; font-weight: 800;
+    letter-spacing: 0.4px; cursor: pointer; background: #0f172a; color: #ffffff;
+    transition: background 0.15s ease;
+}
+button:hover:not(:disabled) { background: #1d4ed8; }
+button:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn-primary { width: 100%; margin-top: 12px; }
+.btn-ghost { background: #ffffff; color: #0f172a; border: 1px solid #cbd5e1; }
+.btn-ghost:hover:not(:disabled) { background: #f1f5f9; }
+.terms-box {
+    border-left: 4px solid #b91c1c; background: #fef2f2;
+    border-top: 1px solid #fecaca; border-right: 1px solid #fecaca; border-bottom: 1px solid #fecaca;
+    border-radius: 10px; padding: 16px 18px; margin: 16px 0;
+}
+.terms-box strong { color: #991b1b; }
+.exam-header {
+    display: flex; justify-content: space-between; align-items: center; gap: 12px;
+    padding-bottom: 14px; border-bottom: 1px solid #e2e8f0; margin-bottom: 14px;
+}
+.timer {
+    font-variant-numeric: tabular-nums; font-size: 18px; font-weight: 900;
+    padding: 8px 14px; border-radius: 9px; background: #0f172a; color: #ffffff;
+}
+.timer.warn { background: #b91c1c; }
+.progress { height: 5px; background: #e2e8f0; border-radius: 999px; overflow: hidden; margin-bottom: 16px; }
+.progress-bar { height: 100%; width: 0%; background: #1d4ed8; transition: width 0.25s ease; }
+.meta-row { display: flex; justify-content: space-between; align-items: center; font-size: 12px; font-weight: 700; color: #475569; margin-bottom: 12px; }
+.lock-pill { color: #991b1b; background: #fee2e2; padding: 4px 9px; border-radius: 6px; font-size: 11px; }
 .question, .option {
-    user-select: none;
-    -webkit-user-select: none;
-    -webkit-touch-callout: none;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
-.question { font-size: 18px; line-height: 1.6; margin-bottom: 20px; }
+.question { font-size: 19px; font-weight: 700; line-height: 1.65; color: #0f172a; margin-bottom: 18px; }
 .option {
-    display: block; padding: 14px; margin: 10px 0; border: 1px solid #373b59;
-    background: rgba(255,255,255,.04); border-radius: 12px; cursor: pointer; line-height: 1.5; transition: .2s;
+    display: block; padding: 14px 16px; margin: 10px 0; border: 1px solid #cbd5e1;
+    border-radius: 10px; background: #ffffff; color: #0f172a; font-size: 15px; font-weight: 500;
+    cursor: pointer; transition: border-color 0.15s ease, background 0.15s ease;
 }
-.option.selected { border-color: #9774ff; background: rgba(120,80,255,.22); }
-.navigation { display: flex; gap: 10px; }
-.navigation button { flex: 1; }
-.small { color: #9297b5; font-size: 12px; margin-top: 14px; text-align: center; }
+.option:hover { border-color: #64748b; background: #f8fafc; }
+.option.selected { border-color: #1d4ed8; background: #eff6ff; font-weight: 700; }
+.palette {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+    gap: 6px; margin: 18px 0 14px; padding-top: 14px; border-top: 1px solid #e2e8f0;
+}
+.p-btn {
+    padding: 6px 0; font-size: 11px; font-weight: 800; border-radius: 6px;
+    background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; margin-top: 0;
+}
+.p-btn.answered { background: #dbeafe; color: #1e3a8a; border-color: #93c5fd; }
+.p-btn.active { background: #0f172a; color: #ffffff; border-color: #0f172a; }
+.nav-row { display: flex; gap: 10px; margin-top: 12px; }
+.nav-row button { flex: 1; }
+.note { font-size: 12px; color: #64748b; margin-top: 12px; text-align: center; }
 .prevented-box {
-    border: 1px solid #ff5c5c;
-    background: rgba(255, 60, 60, 0.14);
-    padding: 18px;
-    border-radius: 14px;
-    margin: 18px 0;
-    text-align: center;
+    border: 1.5px solid #dc2626; background: #fef2f2; color: #7f1d1d;
+    padding: 20px; border-radius: 12px; margin-top: 16px; text-align: center; font-weight: 700;
 }
 </style>
 </head>
 <body>
-<div class="container">
-
-<div class="card" id="welcome">
-    <div class="championship-banner">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <div class="subtitle">QUESTIONS PRACTICE GC 2.0 • 50 QUESTIONS • 1 HOUR TOTAL</div>
-    <h2>Candidate Registration</h2>
-    <p>Enter your full name to begin. Total exam time is <strong>1 hour (60:00)</strong>, and you can spend as much time as you want on any question.</p>
-    <input id="candidateName" type="text" maxlength="60" placeholder="Enter your full name">
-    <button onclick="registerCandidate()">CONTINUE →</button>
-    <div class="small">NO SCORE OR ANSWER KEY IS DISPLAYED AFTER SUBMISSION</div>
-</div>
-
-<div class="card hidden" id="warning">
-    <div class="championship-banner">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <h2 style="color:#ff7979;text-align:center;margin-top:12px">EXAMINATION TERMS &amp; CONDITIONS</h2>
-    <div class="warning">
-        <p>
-            <strong>STRICT ANTI-CHEAT POLICY:</strong><br><br>
-            Any attempt to switch tabs, minimize, split screen, press Backspace/Back, or copy content will immediately lock your exam with <strong>"Your exam has been prevented."</strong><br><br>
-            Re-entry under the same name is permanently blocked. Clicking Final Submission does not cancel your exam.
-        </p>
-    </div>
-    <p>I have read and agree to abide by all examination rules.</p>
-    <button onclick="startExam()">I AGREE &amp; START EXAM</button>
-</div>
-
-<div class="card hidden" id="exam">
-    <div class="championship-banner" style="font-size:18px;margin-bottom:10px">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <div class="topline">
+<div class="shell">
+    <div class="topbar">
         <div>
-            <strong id="candidateLabel"></strong>
-            <div class="small" style="text-align:left;margin-top:3px">One-Time Attempt</div>
+            <div class="brand-title">QP GC ACADEMIC CHAMPIONSHIP</div>
+            <div class="brand-sub">Computer-Based Test • 50 Questions • 60:00 Total</div>
         </div>
-        <div class="timer" id="timer">60:00</div>
+        <div class="badge">CBT MODE • SMART LOCK</div>
     </div>
-    <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
-    <div class="topline">
-        <span id="questionNumber">Question 1/50</span>
-        <span style="color:#ffadad;font-size:13px">Strict Lock Active</span>
+
+    <div class="card" id="welcome">
+        <h2>Candidate Registration</h2>
+        <p>Enter your full name to begin the examination. Total duration is <strong>1 hour (60:00)</strong> with free time allocation across questions.</p>
+        <input id="candidateName" type="text" maxlength="60" placeholder="Enter your full name">
+        <button class="btn-primary" onclick="registerCandidate()">CONTINUE TO INSTRUCTIONS →</button>
+        <div class="note">No score or answer key is shown after submission.</div>
     </div>
-    <div class="question" id="questionText"></div>
-    <div id="options"></div>
-    <div class="navigation">
-        <button onclick="previousQuestion()" id="prevBtn">← PREVIOUS</button>
-        <button onclick="nextQuestion()" id="nextBtn">FINISH →</button>
+
+    <div class="card hidden" id="warning">
+        <h2>Examination Terms &amp; Conditions</h2>
+        <div class="terms-box">
+            <p>
+                <strong>SMART ANTI-CHEAT LOCK:</strong><br>
+                Tab switching, minimizing, split-screen resizing, Backspace/Back navigation, or copy shortcuts will lock your exam with <strong>"Your exam has been prevented."</strong> Accidental touches or long-pressing questions will not trigger a lock.
+            </p>
+        </div>
+        <p>I confirm that I am taking this one-time examination independently.</p>
+        <button class="btn-primary" onclick="startExam()">I AGREE &amp; START EXAM</button>
     </div>
-    <div class="small">TOTAL TIME: 1 HOUR • FREE TIME PER QUESTION</div>
-</div>
 
-<div class="card hidden" id="finish">
-    <div class="championship-banner">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <h2 style="text-align:center;margin-top:14px">EXAM COMPLETED</h2>
-    <p style="text-align:center;margin-top:16px">You have reached the end of the examination. Click below to submit your responses.</p>
-    <button onclick="submitExam()" id="submitBtn">FINAL SUBMISSION</button>
-    <div class="small">Do not close this page until confirmation appears.</div>
-</div>
-
-<div class="card hidden" id="result">
-    <div class="championship-banner">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <h2 style="text-align:center;margin-top:14px">SUBMISSION CONFIRMED</h2>
-    <p style="text-align:center;margin:18px 0">Your exam has been recorded. Results will be announced by the organizers.</p>
-    <h2 style="text-align:center;color:#9c82ff">THANK YOU!</h2>
-</div>
-
-<div class="card hidden" id="prevented">
-    <div class="championship-banner" style="color:#ff7676">QP GC ACADEMIC CHAMPIONSHIP</div>
-    <h2 style="color:#ff7676;text-align:center;margin-top:14px">Your exam has been prevented.</h2>
-    <div class="prevented-box">
-        <p id="preventReason">Exam locked due to a rule violation. This name cannot re-enter.</p>
+    <div class="card hidden" id="exam">
+        <div class="exam-header">
+            <div>
+                <div style="font-size:15px;font-weight:800" id="candidateLabel"></div>
+                <div style="font-size:12px;color:#64748b">One-Time Attempt • Free Per-Question Time</div>
+            </div>
+            <div class="timer" id="timer">60:00</div>
+        </div>
+        <div class="progress"><div class="progress-bar" id="progressBar"></div></div>
+        <div class="meta-row">
+            <span id="questionNumber">Question 1 / 50</span>
+            <span class="lock-pill">SMART LOCK ACTIVE</span>
+        </div>
+        <div class="question" id="questionText"></div>
+        <div id="options"></div>
+        <div class="nav-row">
+            <button class="btn-ghost" onclick="previousQuestion()" id="prevBtn">← PREVIOUS</button>
+            <button onclick="nextQuestion()" id="nextBtn">NEXT →</button>
+        </div>
+        <div class="palette" id="palette"></div>
+        <div class="note">Use the question palette to jump freely before Final Submission.</div>
     </div>
-</div>
 
+    <div class="card hidden" id="finish">
+        <h2>Review &amp; Final Submission</h2>
+        <p style="margin-top:8px">You have reached the submission stage. Click below to record your responses permanently.</p>
+        <button class="btn-primary" onclick="submitExam()" id="submitBtn">FINAL SUBMISSION</button>
+        <div class="note">Do not close or navigate away until confirmation appears.</div>
+    </div>
+
+    <div class="card hidden" id="result">
+        <h2>Submission Confirmed</h2>
+        <p style="margin-top:10px">Your responses have been recorded securely. Official standings will be published by the organizers.</p>
+    </div>
+
+    <div class="card hidden" id="prevented">
+        <h2 style="color:#b91c1c">Your exam has been prevented.</h2>
+        <div class="prevented-box" id="preventReason">
+            Exam locked due to a proctoring violation. Re-entry with this name is blocked.
+        </div>
+    </div>
 </div>
 
 <script>
@@ -442,9 +467,14 @@ let started = false;
 let submitted = false;
 let prevented = false;
 let questionStartedAt = 0;
-let initialViewportWidth = window.innerWidth;
-let initialViewportHeight = window.innerHeight;
-let resizeBaselineReady = false;
+
+// Smart anti-cheat baselines & grace timers
+let baselineWidth = window.innerWidth;
+let baselineHeight = window.innerHeight;
+let resizeTimer = null;
+let visibilityTimer = null;
+let examStartedAtMs = 0;
+let allowPopstateGuard = false;
 
 function formatClock(sec) {
     const s = Math.max(0, Math.floor(sec));
@@ -499,14 +529,35 @@ async function registerCandidate() {
     }
 }
 
+function buildPalette() {
+    const pal = document.getElementById("palette");
+    pal.innerHTML = "";
+    questions.forEach((_, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "p-btn";
+        btn.textContent = idx + 1;
+        if (answers[idx] !== undefined) btn.classList.add("answered");
+        if (idx === current) btn.classList.add("active");
+        btn.onclick = () => {
+            flushQuestionTime();
+            current = idx;
+            loadQuestion();
+        };
+        pal.appendChild(btn);
+    });
+}
+
 function startExam() {
     if (started || prevented) return;
     started = true;
+    examStartedAtMs = Date.now();
     remaining = TOTAL_EXAM_SECONDS;
     history.pushState({ exam: true }, "", location.href);
-    initialViewportWidth = window.innerWidth;
-    initialViewportHeight = window.innerHeight;
-    resizeBaselineReady = true;
+    setTimeout(() => { allowPopstateGuard = true; }, 400);
+
+    baselineWidth = window.innerWidth;
+    baselineHeight = window.innerHeight;
     show("exam");
     document.getElementById("candidateLabel").textContent = candidate;
     loadQuestion();
@@ -516,7 +567,7 @@ function startExam() {
     timerInterval = setInterval(() => {
         remaining--;
         t.textContent = formatClock(remaining);
-        t.style.color = remaining <= 300 ? "#ff7777" : "#bda8ff";
+        t.classList.toggle("warn", remaining <= 300);
         if (remaining <= 0) {
             clearInterval(timerInterval);
             flushQuestionTime();
@@ -534,11 +585,12 @@ function loadQuestion() {
     questionStartedAt = Date.now();
 
     const q = questions[current];
-    document.getElementById("questionNumber").textContent = `Question ${current + 1}/${questions.length}`;
+    document.getElementById("questionNumber").textContent = `Question ${current + 1} / ${questions.length}`;
     document.getElementById("questionText").textContent = q.q;
-    document.getElementById("progressBar").style.width = `${((current + 1) / questions.length) * 100}%`;
+    const answeredCount = Object.keys(answers).length;
+    document.getElementById("progressBar").style.width = `${(answeredCount / questions.length) * 100}%`;
     document.getElementById("prevBtn").disabled = current === 0;
-    document.getElementById("nextBtn").textContent = current === questions.length - 1 ? "FINISH →" : "NEXT →";
+    document.getElementById("nextBtn").textContent = current === questions.length - 1 ? "REVIEW & SUBMIT →" : "NEXT →";
 
     const box = document.getElementById("options");
     box.innerHTML = "";
@@ -550,12 +602,16 @@ function loadQuestion() {
         div.onclick = () => selectOption(index, div);
         box.appendChild(div);
     });
+    buildPalette();
 }
 
 function selectOption(index, element) {
     answers[current] = index;
     document.querySelectorAll(".option").forEach(x => x.classList.remove("selected"));
     element.classList.add("selected");
+    buildPalette();
+    const answeredCount = Object.keys(answers).length;
+    document.getElementById("progressBar").style.width = `${(answeredCount / questions.length) * 100}%`;
 }
 
 function nextQuestion() {
@@ -578,8 +634,12 @@ function previousQuestion() {
 
 async function triggerPrevention(type, detail = "") {
     if (!started || submitted || prevented) return;
+    if (Date.now() - examStartedAtMs < 1500) return;
+
     prevented = true;
     clearInterval(timerInterval);
+    clearTimeout(visibilityTimer);
+    clearTimeout(resizeTimer);
     flushQuestionTime();
 
     document.getElementById("preventReason").textContent =
@@ -601,14 +661,46 @@ async function triggerPrevention(type, detail = "") {
     } catch (e) {}
 }
 
+// Smart tab/app switch with grace period
 document.addEventListener("visibilitychange", () => {
-    if (document.hidden) triggerPrevention("Tab/App Switch or Minimize");
+    if (!started || submitted || prevented) return;
+    if (document.hidden) {
+        clearTimeout(visibilityTimer);
+        visibilityTimer = setTimeout(() => {
+            if (document.hidden && started && !submitted && !prevented) {
+                triggerPrevention("Tab/App Switch or Minimize");
+            }
+        }, 850);
+    } else {
+        clearTimeout(visibilityTimer);
+    }
+});
+
+// Block accidental context menu / long-press WITHOUT locking the exam
+document.addEventListener("contextmenu", (e) => {
+    if (started && !submitted && !prevented) e.preventDefault();
+});
+
+// Only genuine copy/cut shortcuts or events trigger lock
+["copy", "cut"].forEach(ev => {
+    document.addEventListener(ev, (e) => {
+        if (!started || submitted || prevented) return;
+        e.preventDefault();
+        triggerPrevention("Copy Shortcut");
+    });
 });
 
 document.addEventListener("keydown", (e) => {
     if (!started || submitted || prevented) return;
     const tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
     const isInput = tag === "input" || tag === "textarea";
+
+    if ((e.ctrlKey || e.metaKey) && ["c", "x", "u", "s"].includes(e.key.toLowerCase())) {
+        e.preventDefault();
+        triggerPrevention("Copy Shortcut");
+        return;
+    }
+
     if ((e.key === "Backspace" && !isInput) || (e.altKey && e.key === "ArrowLeft")) {
         e.preventDefault();
         triggerPrevention("Backspace/Back Key");
@@ -616,26 +708,26 @@ document.addEventListener("keydown", (e) => {
 });
 
 window.addEventListener("popstate", () => {
-    if (!started || submitted || prevented) return;
+    if (!started || submitted || prevented || !allowPopstateGuard) return;
     history.pushState({ exam: true }, "", location.href);
     triggerPrevention("Browser Back Navigation");
 });
 
+// Debounced split-screen check (ignores mobile address bar & keyboard)
 window.addEventListener("resize", () => {
-    if (!started || submitted || prevented || !resizeBaselineReady) return;
-    const dw = Math.abs(window.innerWidth - initialViewportWidth);
-    const dh = Math.abs(window.innerHeight - initialViewportHeight);
-    if (dw > 140 || dh > 180) {
-        triggerPrevention("Split-Screen / Window Resize", `${window.innerWidth}x${window.innerHeight}`);
-    }
-});
-
-["copy", "cut", "contextmenu"].forEach(ev => {
-    document.addEventListener(ev, (e) => {
-        if (!started || submitted || prevented) return;
-        e.preventDefault();
-        triggerPrevention(`Copy Attempt (${ev})`);
-    });
+    if (!started || submitted || prevented) return;
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => {
+        if (!started || submitted || prevented || document.hidden) return;
+        const dw = Math.abs(window.innerWidth - baselineWidth);
+        const dh = Math.abs(window.innerHeight - baselineHeight);
+        const vv = window.visualViewport;
+        const keyboardLikely = vv && vv.height < baselineHeight * 0.78 && dw < 80;
+        if (keyboardLikely) return;
+        if (dw > 220 || dh > 320) {
+            triggerPrevention("Split-Screen / Window Resize", `${window.innerWidth}x${window.innerHeight}`);
+        }
+    }, 1200);
 });
 
 async function submitExam(autoSubmit = false) {
