@@ -272,7 +272,7 @@ def poll_telegram_commands():
 
 
 # ==================================
-# EXAM WEBSITE (CBT WHITE + SMART ANTI-CHEAT + ANIMATED SUBMIT)
+# EXAM WEBSITE (CBT WHITE + SMART ANTI-CHEAT + INSTANT ANIMATED SUBMIT)
 # ==================================
 
 HTML = r"""
@@ -424,12 +424,17 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 @keyframes drawCheck {
     to { stroke-dashoffset: 0; }
 }
+.blue-check-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;
+    font-size: 12px; font-weight: 800; padding: 4px 10px; border-radius: 999px;
+}
 .receipt-box {
     margin: 18px auto 0; max-width: 440px;
     background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 12px;
     padding: 14px 18px; text-align: left; font-size: 13px; color: #1e293b;
 }
-.receipt-row { display: flex; justify-content: space-between; padding: 6px 0; border-bottom: 1px dashed #e2e8f0; }
+.receipt-row { display: flex; justify-content: space-between; align-items: center; padding: 7px 0; border-bottom: 1px dashed #e2e8f0; }
 .receipt-row:last-child { border-bottom: none; }
 .spinner-dot {
     display: inline-block; width: 10px; height: 10px; border-radius: 999px;
@@ -493,7 +498,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 
     <div class="card hidden" id="finish">
         <h2>Review &amp; Final Submission</h2>
-        <p style="margin-top:8px">You have reached the submission stage. Click below to record your responses.</p>
+        <p style="margin-top:8px">You have reached the submission stage. Click below to submit immediately.</p>
         <button class="btn-primary" onclick="submitExam()" id="submitBtn">FINAL SUBMISSION</button>
         <div class="note">Do not close or navigate away until confirmation appears.</div>
     </div>
@@ -510,6 +515,15 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
             <div class="receipt-box">
                 <div class="receipt-row"><span>Candidate</span><strong id="recName">-</strong></div>
                 <div class="receipt-row"><span>Questions Answered</span><strong id="recAnswered">0 / 50</strong></div>
+                <div class="receipt-row">
+                    <span>Verification</span>
+                    <span class="blue-check-pill">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3">
+                            <path d="M5 13l4 4L19 7" stroke-linecap="round" stroke-linejoin="round"/>
+                        </svg>
+                        Recorded
+                    </span>
+                </div>
                 <div class="receipt-row"><span>Record Policy</span><strong id="recPolicy">First Attempt Counted</strong></div>
             </div>
             <button class="btn-ghost btn-primary" onclick="replayPopSound()">REPLAY CONFIRMATION SOUND</button>
@@ -837,7 +851,6 @@ window.addEventListener("resize", () => {
 
 async function submitExam(autoSubmit = false) {
     if (submitted || prevented) return;
-    if (!autoSubmit && !confirm("Are you sure you want to submit your exam?")) return;
 
     flushQuestionTime();
     submitted = true;
