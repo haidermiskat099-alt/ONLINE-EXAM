@@ -1,4 +1,4 @@
-from flask import Flask, request, jsonify, render_template_string
+from flask import Flask, request, jsonify, render_template_string, make_response
 import requests
 import threading
 import time
@@ -895,15 +895,13 @@ async function submitExam(autoSubmit = false) {
 
 @app.route("/")
 def home():
-    resp = make_response_html()
-    return resp
+    return make_response_html()
 
 
 def make_response_html():
-    from flask import make_response
     resp = make_response(render_template_string(HTML))
-    # Clear any old session cookie so browser lock never blocks re-entry
-    resp.delete_cookie(app.session_cookie_name)
+    cookie_name = app.config.get("SESSION_COOKIE_NAME", "session")
+    resp.delete_cookie(cookie_name)
     return resp
 
 
@@ -952,7 +950,6 @@ def prevent():
         existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
 
         if existing:
-            # Keep the first attempt result untouched; only increment attempt counter
             existing["attempts"] = int(existing.get("attempts", 1)) + 1
             save_store(store)
             return jsonify({"status": "already_recorded", "already_recorded": True})
@@ -1011,7 +1008,6 @@ def submit():
         existing = next((r for r in store["records"] if r.get("norm_name") == norm), None)
 
         if existing:
-            # First attempt is always locked as the counted result
             existing["attempts"] = int(existing.get("attempts", 1)) + 1
             save_store(store)
             return jsonify({"status": "success", "already_recorded": True})
